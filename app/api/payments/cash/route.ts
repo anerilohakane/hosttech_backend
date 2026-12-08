@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { assertResidentOwnership, ScopeHttpError } from '@/lib/ownerScope';
 import { recordCashPayment } from '@/services/paymentService';
 
 export async function POST(req: NextRequest) {
@@ -14,6 +15,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'residentId, rentRecordId, and amount are required' }, { status: 400 });
     }
 
+    await assertResidentOwnership(auth.user, residentId);
+
     const result = await recordCashPayment({
       residentId,
       rentRecordId,
@@ -26,6 +29,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, ...result }, { status: 201 });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 400 });
   }
 }

@@ -22,32 +22,27 @@ import {
   makeCalendarDate,
   parseISTCalendarDate,
 } from '@/lib/rentCycle';
-import { calculatePeriod } from '@/lib/paymentPlans';
+import { calculatePeriod, computeResidentPlanCharges } from '@/lib/paymentPlans';
 
-export async function getResidents(filters: { propertyId?: string; status?: string; search?: string; organizationId?: string } = {}) {
+export async function getResidents(
+  filters: { propertyId?: string; propertyIds?: any[]; status?: string; search?: string; organizationId?: string } = {}
+) {
   await connectDB();
   const query: any = {};
+  if (filters.propertyIds !== undefined && !filters.propertyId) {
+    query.propertyId = { $in: filters.propertyIds };
+  }
   if (filters.organizationId) {
-    query.$or = [
-      { organizationId: filters.organizationId },
-      { organizationId: { $exists: false } },
-      { organizationId: null },
-    ];
+    query.organizationId = filters.organizationId;
   }
   if (filters.propertyId) query.propertyId = filters.propertyId;
   if (filters.status) query.status = filters.status;
   if (filters.search) {
-    const searchCondition = [
+    query.$or = [
       { fullName: { $regex: filters.search, $options: 'i' } },
       { phone: { $regex: filters.search, $options: 'i' } },
       { email: { $regex: filters.search, $options: 'i' } },
     ];
-    if (query.$or) {
-      query.$and = [{ $or: query.$or }, { $or: searchCondition }];
-      delete query.$or;
-    } else {
-      query.$or = searchCondition;
-    }
   }
 
   return ResidentProfile.find(query)
@@ -577,6 +572,45 @@ export async function updateResident(
 
   const previousValues = existing.toObject();
   const updated = await ResidentProfile.findByIdAndUpdate(id, data, { new: true });
+
+  // If PG owner changed paymentPlan, update open unpaid RentRecords cleanly
+  if (
+    updated &&
+    data.paymentPlan &&
+    ['monthly', 'quarterly', 'yearly'].includes(data.paymentPlan) &&
+    data.paymentPlan !== previousValues.paymentPlan
+  ) {
+    const appSettings = await AppSettings.findOne(
+      updated.organizationId ? { organizationId: updated.organizationId } : {}
+    );
+    const openRecords = await RentRecord.find({
+      residentId: updated._id,
+      status: { $in: ['Upcoming', 'Unpaid', 'Overdue'] },
+      amountPaid: 0,
+    });
+    for (const rec of openRecords) {
+      const planCharges = computeResidentPlanCharges({
+        monthlyRent: updated.monthlyRent || 0,
+        planType: data.paymentPlan,
+        appSettings,
+        startMonth: rec.rentMonth,
+      });
+      const lightBill = Number(rec.electricityAmount || 0);
+      const prevOut = Number(rec.previousOutstanding || 0);
+      const adj = Number(rec.adjustmentAmount || 0);
+      const newTotal = Math.max(0, planCharges.netRentPayable + lightBill + prevOut + adj);
+
+      rec.planType = planCharges.planType;
+      rec.planDurationMonths = planCharges.durationMonths;
+      rec.periodCoveredStart = planCharges.periodStart;
+      rec.periodCoveredEnd = planCharges.periodEnd;
+      rec.planDiscountAmount = planCharges.discountAmount;
+      rec.rentAmount = planCharges.subtotal;
+      rec.totalPayable = newTotal;
+      rec.outstandingAmount = newTotal;
+      await rec.save();
+    }
+  }
 
   const userUpdates: any = {};
   if (data.fullName) userUpdates.name = data.fullName.trim();

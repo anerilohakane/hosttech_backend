@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { assertPropertyOwnership, assertResidentOwnership, resolveScopedPropertyIds, ScopeHttpError } from '@/lib/ownerScope';
+import { SecurityDeposit } from '@/models/SecurityDeposit';
+import { connectDB } from '@/lib/db';
 import { getDeposits, recordDepositPayment, getDepositTransactions } from '@/services/depositService';
 
 export async function GET(req: NextRequest) {
@@ -15,11 +18,21 @@ export async function GET(req: NextRequest) {
 
     if (auth.user.role === 'resident') {
       residentId = auth.user.residentId;
+      const deposits = await getDeposits({ residentId });
+      return NextResponse.json({ success: true, deposits });
     }
 
-    const deposits = await getDeposits({ propertyId, residentId });
+    const propertyIds = await resolveScopedPropertyIds(auth.user, propertyId);
+    if (residentId) {
+      await assertResidentOwnership(auth.user, residentId);
+    }
+
+    const deposits = await getDeposits({ propertyId, propertyIds, residentId });
     return NextResponse.json({ success: true, deposits });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
@@ -31,11 +44,18 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    await connectDB();
     const body = await req.json();
 
     if (!body.depositId || !body.amount || Number(body.amount) <= 0) {
       return NextResponse.json({ error: 'Deposit ID and a positive payment amount are required.' }, { status: 400 });
     }
+
+    const deposit = await SecurityDeposit.findById(body.depositId).select('propertyId');
+    if (!deposit) {
+      return NextResponse.json({ error: 'Security deposit record not found.' }, { status: 404 });
+    }
+    await assertPropertyOwnership(auth.user, deposit.propertyId);
 
     if (body.paymentMethod !== 'Cash' && (!body.transactionReference || body.transactionReference.trim().length < 6)) {
       return NextResponse.json({ error: 'Valid Transaction Reference / UTR (minimum 6 characters) is required for online deposit payments.' }, { status: 400 });
@@ -48,6 +68,9 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ success: true, ...result });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 400 });
   }
 }

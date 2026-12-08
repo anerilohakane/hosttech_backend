@@ -11,9 +11,11 @@ export interface IPaymentReceipt extends Document {
   planDurationMonths?: number;
   periodCovered?: string;
   amount: number;
-  paymentMethod: 'UPI' | 'Bank Transfer' | 'Cash';
+  paymentMethod: 'UPI' | 'Bank Transfer' | 'Cash' | 'Razorpay';
   paymentDate: Date;
   transactionReference?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
   remainingBalance: number;
   receivedBy: mongoose.Types.ObjectId;
   notes?: string;
@@ -33,9 +35,11 @@ const PaymentReceiptSchema = new Schema<IPaymentReceipt>(
     planDurationMonths: { type: Number, default: 1 },
     periodCovered: { type: String },
     amount: { type: Number, required: true },
-    paymentMethod: { type: String, enum: ['UPI', 'Bank Transfer', 'Cash'], default: 'UPI' },
+    paymentMethod: { type: String, enum: ['UPI', 'Bank Transfer', 'Cash', 'Razorpay'], default: 'UPI' },
     paymentDate: { type: Date, required: true },
     transactionReference: { type: String, default: '' },
+    razorpayOrderId: { type: String, trim: true },
+    razorpayPaymentId: { type: String, trim: true },
     remainingBalance: { type: Number, required: true },
     receivedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     notes: { type: String, default: '' },

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
 import { GuestPass } from '@/models/GuestPass';
 import { requireAuth } from '@/lib/auth';
+import { assertPropertyOwnership, resolveScopedPropertyIds, ScopeHttpError } from '@/lib/ownerScope';
 
 export async function GET(req: NextRequest) {
   try {
@@ -19,7 +20,9 @@ export async function GET(req: NextRequest) {
     if (auth.user.role === 'resident') {
       query.residentId = auth.user.residentId || auth.user.userId;
     } else {
+      const propertyIds = await resolveScopedPropertyIds(auth.user, propertyId);
       if (propertyId) query.propertyId = propertyId;
+      else if (propertyIds !== undefined) query.propertyId = { $in: propertyIds };
     }
     if (status) query.status = status;
 
@@ -71,6 +74,12 @@ export async function PATCH(req: NextRequest) {
     await connectDB();
     const body = await req.json();
     const { passId, status, adminRemarks } = body;
+
+    const existing = await GuestPass.findById(passId).select('propertyId');
+    if (!existing) {
+      return NextResponse.json({ success: false, error: 'Guest pass not found' }, { status: 404 });
+    }
+    await assertPropertyOwnership(auth.user, existing.propertyId);
 
     const updateData: any = { status, adminRemarks };
     if (status === 'Checked In') updateData.checkInTime = new Date();

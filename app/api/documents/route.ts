@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
-import { uploadDocument, getResidentDocuments, verifyDocument, rejectDocument } from '@/services/documentService';
-import { getPrivateFilePath } from '@/lib/storage';
-import { ResidentDocument } from '@/models/ResidentDocument';
-import fs from 'fs';
+import { assertResidentOwnership, ScopeHttpError } from '@/lib/ownerScope';
+import { uploadDocument, getResidentDocuments } from '@/services/documentService';
 
 export async function GET(req: NextRequest) {
   const auth = requireAuth(req);
@@ -18,13 +16,14 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'residentId is required' }, { status: 400 });
     }
 
-    if (auth.user.role === 'resident' && auth.user.residentId !== residentId) {
-      return NextResponse.json({ error: 'Access denied: can only view own documents' }, { status: 403 });
-    }
+    await assertResidentOwnership(auth.user, residentId);
 
     const docs = await getResidentDocuments(residentId);
     return NextResponse.json({ success: true, documents: docs });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
@@ -47,9 +46,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'File, residentId, and category are required' }, { status: 400 });
     }
 
-    if (auth.user.role === 'resident' && auth.user.residentId !== residentId) {
-      return NextResponse.json({ error: 'Access denied: cannot upload for another resident' }, { status: 403 });
-    }
+    await assertResidentOwnership(auth.user, residentId);
 
     // Validate size (max 10MB)
     if (file.size > 10 * 1024 * 1024) {

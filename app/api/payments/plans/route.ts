@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { assertResidentOwnership, ScopeHttpError } from '@/lib/ownerScope';
 import { connectDB } from '@/lib/db';
 import { ResidentProfile } from '@/models/ResidentProfile';
 import { Room } from '@/models/Room';
@@ -26,6 +27,8 @@ export async function GET(req: NextRequest) {
     if (!residentId) {
       return NextResponse.json({ error: 'Resident ID is required' }, { status: 400 });
     }
+
+    await assertResidentOwnership(auth.user, residentId);
 
     const resident = await ResidentProfile.findById(residentId).populate('roomId');
     if (!resident) {
@@ -70,8 +73,10 @@ export async function GET(req: NextRequest) {
       electricityAmount = currentRentRecord.electricityAmount || 0;
     }
 
-    // Fetch configured plan discounts if enabled by admin in AppSettings
-    const settings = await AppSettings.findOne();
+    // Fetch configured plan discounts scoped to resident's organization if enabled by admin in AppSettings
+    const settings = await AppSettings.findOne(
+      resident.organizationId ? { organizationId: resident.organizationId } : {}
+    );
     const discountsAllowed = settings?.planDiscounts?.enablePlanDiscounts === true;
     const discounts = discountsAllowed
       ? (settings?.planDiscounts || {
@@ -114,6 +119,9 @@ export async function GET(req: NextRequest) {
       },
     ];
 
+    const assignedPlanType: 'monthly' | 'quarterly' | 'yearly' =
+      (currentRentRecord?.planType as any) || (resident.paymentPlan as any) || 'monthly';
+
     const plans: PaymentPlanOption[] = plansConfig.map((p) => {
       const period = calculatePeriod(startMonth, p.months);
       // If active rent record already matches this plan with an Admin-agreed custom amount, preserve it
@@ -126,8 +134,20 @@ export async function GET(req: NextRequest) {
       const discountAmount = matchesAgreedRecord
         ? Number(currentRentRecord.planDiscountAmount || 0)
         : Math.round((subtotal * p.discountPct) / 100);
-      // Electricity for the first billing cycle added, if any
-      const totalPayable = Math.max(0, subtotal - discountAmount + electricityAmount);
+      const amountPaidOnRecord = matchesAgreedRecord ? Number(currentRentRecord.amountPaid || 0) : 0;
+      const prevOutstanding = matchesAgreedRecord ? Number(currentRentRecord.previousOutstanding || 0) : 0;
+      const adjAmount = matchesAgreedRecord ? Number(currentRentRecord.adjustmentAmount || 0) : 0;
+      const computedGrossPayable = Math.max(
+        0,
+        subtotal - discountAmount + electricityAmount + prevOutstanding + adjAmount
+      );
+      const netDuePayable = matchesAgreedRecord
+        ? Number(
+            currentRentRecord.outstandingAmount !== undefined
+              ? currentRentRecord.outstandingAmount
+              : Math.max(0, computedGrossPayable - amountPaidOnRecord)
+          )
+        : computedGrossPayable;
 
       return {
         planType: p.type,
@@ -137,27 +157,36 @@ export async function GET(req: NextRequest) {
         discountPercent: matchesAgreedRecord ? 0 : p.discountPct,
         discountAmount,
         electricityAmount,
-        totalPayable,
+        amountPaid: amountPaidOnRecord,
+        totalPayable: netDuePayable,
         periodStart: period.start,
         periodEnd: period.end,
         label: p.label,
         isRecommended: p.isRecommended,
-      };
+      } as PaymentPlanOption & { amountPaid?: number };
     });
+
+    // Tenants may only see and pay their owner-assigned plan (never switch plans themselves)
+    const visiblePlans =
+      auth.user.role === 'resident'
+        ? plans.filter((p) => p.planType === assignedPlanType)
+        : plans;
 
     return NextResponse.json({
       success: true,
+      allowPlanSelection: auth.user.role !== 'resident',
+      assignedPlanType,
       resident: {
         id: resident._id,
         name: resident.fullName,
-        currentPaymentPlan: resident.paymentPlan || 'monthly',
+        currentPaymentPlan: assignedPlanType,
         roomNumber: room.roomNumber,
         monthlyRent,
         paidUntilDate: resident.paidUntilDate,
       },
       billingMonth: startMonth,
       electricityAmount,
-      plans,
+      plans: visiblePlans,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

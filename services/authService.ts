@@ -74,6 +74,24 @@ export async function getUserProfile(userId: string) {
 
   if (user.organizationId) {
     organizationData = await Organization.findById(user.organizationId);
+  } else if (user.role === 'admin') {
+    organizationData = await Organization.findOne({ ownerId: user._id });
+  }
+
+  let subscriptionSummary: any = null;
+  if (organizationData && (user.role === 'admin' || user.role === 'staff')) {
+    try {
+      const {
+        ensureOwnerSubscriptionExpiryNotification,
+        buildSubscriptionSummary,
+      } = await import('@/services/subscriptionRenewalService');
+      if (user.role === 'admin') {
+        await ensureOwnerSubscriptionExpiryNotification(organizationData);
+      }
+      subscriptionSummary = await buildSubscriptionSummary(organizationData);
+    } catch (subErr: any) {
+      console.error('[GetUserProfile Subscription Summary Error]:', subErr?.message || subErr);
+    }
   }
 
   if (user.role === 'resident') {
@@ -92,5 +110,10 @@ export async function getUserProfile(userId: string) {
     }
   }
 
-  return { user, residentProfile: profileData, organization: organizationData };
+  return {
+    user,
+    residentProfile: profileData,
+    organization: organizationData,
+    subscription: subscriptionSummary,
+  };
 }

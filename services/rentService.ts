@@ -18,16 +18,22 @@ export async function generateMonthlyRentForActiveResidents({
   adminId,
   adminName,
   onlyStartedCycles = false,
+  propertyIds,
 }: {
   billingMonth: string; // "YYYY-MM"
   adminId?: string;
   adminName?: string;
   onlyStartedCycles?: boolean;
+  propertyIds?: any[];
 }) {
   await connectDB();
-  const activeResidents = await ResidentProfile.find({
+  const residentQuery: any = {
     status: { $in: ['Active', 'Notice Period'] },
-  });
+  };
+  if (propertyIds !== undefined) {
+    residentQuery.propertyId = { $in: propertyIds };
+  }
+  const activeResidents = await ResidentProfile.find(residentQuery);
 
   const now = new Date();
   const todayCal = parseISTCalendarDate(now);
@@ -161,6 +167,7 @@ export async function generateMonthlyRentForActiveResidents({
 
 export async function getRentRecords(filters: {
   propertyId?: string;
+  propertyIds?: any[];
   residentId?: string;
   rentMonth?: string;
   status?: string;
@@ -269,7 +276,11 @@ export async function getRentRecords(filters: {
   }
 
   const query: any = {};
-  if (filters.propertyId) query.propertyId = filters.propertyId;
+  if (filters.propertyId) {
+    query.propertyId = filters.propertyId;
+  } else if (filters.propertyIds !== undefined) {
+    query.propertyId = { $in: filters.propertyIds };
+  }
   if (filters.residentId) query.residentId = filters.residentId;
   if (filters.rentMonth) query.rentMonth = filters.rentMonth;
   if (filters.status) query.status = filters.status;

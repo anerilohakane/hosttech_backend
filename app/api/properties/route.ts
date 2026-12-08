@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { resolveScopedPropertyIds, ScopeHttpError } from '@/lib/ownerScope';
 import { getAllProperties, createProperty } from '@/services/propertyService';
 import { logAudit } from '@/lib/audit';
 
@@ -10,19 +11,23 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // If PG Admin, staff, or resident: strictly isolate to their organizationId
-    const filters: any = {};
-    if (auth.user.role !== 'vendor') {
-      if (auth.user.organizationId) {
-        filters.organizationId = auth.user.organizationId;
-      } else if (auth.user.propertyId) {
-        filters._id = auth.user.propertyId;
-      }
+    if (auth.user.role === 'vendor') {
+      const properties = await getAllProperties({});
+      return NextResponse.json({ success: true, properties });
     }
 
-    const properties = await getAllProperties(filters);
+    const allowedPropIds = await resolveScopedPropertyIds(auth.user);
+    if (!allowedPropIds || allowedPropIds.length === 0) {
+      return NextResponse.json({ success: true, properties: [] });
+    }
+
+    const { PGProperty } = await import('@/models/PGProperty');
+    const properties = await PGProperty.find({ _id: { $in: allowedPropIds } }).sort({ createdAt: -1 });
     return NextResponse.json({ success: true, properties });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

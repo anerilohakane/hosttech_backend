@@ -848,3 +848,116 @@ export async function sendAdminPaymentNotificationEmail({
     return { success: false, error: err.message };
   }
 }
+
+
+export async function sendSubscriptionExpiryEmail({
+  toEmail,
+  ownerName,
+  pgName,
+  planName,
+  billingCycle,
+  daysRemaining,
+  expiryDate,
+}: {
+  toEmail: string;
+  ownerName: string;
+  pgName: string;
+  planName: string;
+  billingCycle: string;
+  daysRemaining: number;
+  expiryDate: Date;
+}) {
+  const fromEmail = DEFAULT_FROM_EMAIL;
+  const fromName = DEFAULT_FROM_NAME;
+  const formattedEnd = new Date(expiryDate).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  const urgentText =
+    daysRemaining < 0
+      ? `expired ${Math.abs(daysRemaining)} day(s) ago on ${formattedEnd}`
+      : daysRemaining === 0
+      ? `expires TODAY (${formattedEnd})`
+      : `expires in ${daysRemaining} day(s) on ${formattedEnd}`;
+
+  const htmlContent = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head><meta charset="UTF-8"><title>Subscription Expiry Notice</title></head>
+    <body style="font-family: 'Segoe UI', Arial, sans-serif; background:#f8fafc; color:#1e293b; padding:24px;">
+      <div style="max-width:560px; margin:0 auto; background:#fff; border-radius:12px; border:1px solid #e2e8f0; overflow:hidden;">
+        <div style="background:#326d75; color:#fff; padding:22px 26px;">
+          <h2 style="margin:0; font-size:20px;">HostTech Subscription Notice</h2>
+          <p style="margin:4px 0 0; opacity:0.85; font-size:13px;">${pgName}</p>
+        </div>
+        <div style="padding:26px;">
+          <p>Hi <strong>${ownerName}</strong>,</p>
+          <p>Your <strong>${planName}</strong> (${billingCycle}) subscription for <strong>${pgName}</strong> ${urgentText}.</p>
+          <p>To continue uninterrupted access to tenant management, rent reminders, online Razorpay rent collection, and receipts, please renew your plan from <strong>Admin Profile → Subscription &amp; Plan</strong>.</p>
+          <p style="margin-top:20px; font-size:12px; color:#64748b;">Thank you for choosing HostTech.</p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  try {
+    const info = await transporter.sendMail({
+      from: `"${fromName}" <${fromEmail}>`,
+      to: toEmail,
+      subject:
+        daysRemaining <= 0
+          ? `[Action Required] Your HostTech ${planName} subscription has expired - ${pgName}`
+          : `[Reminder] Your HostTech ${planName} expires in ${daysRemaining} day(s) - ${pgName}`,
+      html: htmlContent,
+      text: `Hi ${ownerName}, your ${planName} (${billingCycle}) subscription for ${pgName} ${urgentText}. Open HostTech Admin Profile to continue your plan via Razorpay.`,
+    });
+    return { success: true, messageId: info.messageId };
+  } catch (err: any) {
+    console.error(`[Email] Failed to send subscription expiry notice to ${toEmail}:`, err.message);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function sendSubscriptionRenewalConfirmationEmail({
+  toEmail,
+  ownerName,
+  pgName,
+  planName,
+  billingCycle,
+  amountPaid,
+  paymentId,
+  newEndDate,
+}: {
+  toEmail: string;
+  ownerName: string;
+  pgName: string;
+  planName: string;
+  billingCycle: string;
+  amountPaid: number;
+  paymentId: string;
+  newEndDate: Date;
+}) {
+  const fromEmail = DEFAULT_FROM_EMAIL;
+  const fromName = DEFAULT_FROM_NAME;
+  const formattedEnd = new Date(newEndDate).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  try {
+    const info = await transporter.sendMail({
+      from: `"${fromName}" <${fromEmail}>`,
+      to: toEmail,
+      subject: `Subscription Renewed: ${planName} (${pgName})`,
+      text: `Hi ${ownerName}, your payment of ₹${amountPaid.toLocaleString('en-IN')} (Razorpay ID: ${paymentId}) for ${planName} (${billingCycle}) is confirmed. Your ${pgName} subscription is now active until ${formattedEnd}.`,
+      html: `<p>Hi <strong>${ownerName}</strong>,</p><p>Your payment of <strong>₹${amountPaid.toLocaleString('en-IN')}</strong> (Payment ID: <code>${paymentId}</code>) for <strong>${planName} (${billingCycle})</strong> is confirmed.</p><p>Your subscription for <strong>${pgName}</strong> is active until <strong>${formattedEnd}</strong>.</p>`,
+    });
+    return { success: true, messageId: info.messageId };
+  } catch (err: any) {
+    console.error(`[Email] Failed to send subscription renewal confirmation:`, err.message);
+    return { success: false, error: err.message };
+  }
+}

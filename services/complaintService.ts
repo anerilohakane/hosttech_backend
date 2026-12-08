@@ -4,10 +4,19 @@ import { ResidentProfile } from '@/models/ResidentProfile';
 import { createInAppNotification } from '@/lib/notifications';
 import { logAudit } from '@/lib/audit';
 
-export async function getComplaints(filters: { propertyId?: string; residentId?: string; status?: string } = {}) {
+export async function getComplaints(filters: {
+  propertyId?: string;
+  propertyIds?: any[];
+  residentId?: string;
+  status?: string;
+} = {}) {
   await connectDB();
   const query: any = {};
-  if (filters.propertyId) query.propertyId = filters.propertyId;
+  if (filters.propertyId) {
+    query.propertyId = filters.propertyId;
+  } else if (filters.propertyIds !== undefined) {
+    query.propertyId = { $in: filters.propertyIds };
+  }
   if (filters.residentId) query.residentId = filters.residentId;
   if (filters.status) query.status = filters.status;
 

@@ -23,10 +23,18 @@ export interface IOrganization extends Document {
     cardLast4?: string;
     cardName?: string;
   };
+  upiDetails?: {
+    upiId?: string;
+    accountHolderName?: string;
+    verificationStatus?: 'UNVERIFIED' | 'FORMAT_VALIDATED' | 'VERIFIED';
+    updatedAt?: Date;
+  };
   subscriptionStartDate?: Date;
   subscriptionEndDate?: Date;
   trialEndsAt?: Date;
   gracePeriodEndsAt?: Date;
+  lastExpiryReminderDate?: string;
+  lastExpiryReminderAt?: Date;
   settings?: {
     maxProperties?: number;
     maxRooms?: number;
@@ -63,10 +71,22 @@ const OrganizationSchema = new Schema<IOrganization>(
       cardLast4: { type: String },
       cardName: { type: String },
     },
+    upiDetails: {
+      upiId: { type: String, trim: true, lowercase: true },
+      accountHolderName: { type: String, trim: true },
+      verificationStatus: {
+        type: String,
+        enum: ['UNVERIFIED', 'FORMAT_VALIDATED', 'VERIFIED'],
+        default: 'UNVERIFIED',
+      },
+      updatedAt: { type: Date },
+    },
     subscriptionStartDate: { type: Date },
     subscriptionEndDate: { type: Date },
     trialEndsAt: { type: Date },
     gracePeriodEndsAt: { type: Date },
+    lastExpiryReminderDate: { type: String },
+    lastExpiryReminderAt: { type: Date },
     settings: {
       maxProperties: { type: Number, default: 2 },
       maxRooms: { type: Number, default: 30 },
@@ -80,6 +100,11 @@ const OrganizationSchema = new Schema<IOrganization>(
 OrganizationSchema.index({ code: 1 });
 OrganizationSchema.index({ email: 1 });
 OrganizationSchema.index({ status: 1 });
+
+if (process.env.NODE_ENV !== 'production') {
+  if (mongoose.models.Organization) delete mongoose.models.Organization;
+  if ((mongoose as any).modelSchemas?.Organization) delete (mongoose as any).modelSchemas.Organization;
+}
 
 export const Organization =
   mongoose.models.Organization || mongoose.model<IOrganization>('Organization', OrganizationSchema);

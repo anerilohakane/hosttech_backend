@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { assertPropertyOwnership, ScopeHttpError } from '@/lib/ownerScope';
 import { Room } from '@/models/Room';
 import { ResidentProfile } from '@/models/ResidentProfile';
 import { RentRecord } from '@/models/RentRecord';
@@ -39,6 +40,7 @@ export async function POST(req: NextRequest) {
     if (!room) {
       return NextResponse.json({ error: 'Room not found.' }, { status: 404 });
     }
+    await assertPropertyOwnership(auth.user, room.propertyId);
 
     // Handle bill copy upload if provided
     let billCopyUrl = '';

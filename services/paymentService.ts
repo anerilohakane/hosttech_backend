@@ -69,7 +69,8 @@ export async function submitPayment({
   transactionId,
   screenshotPath,
   remarks,
-  planType = 'monthly',
+  planType,
+  callerRole,
 }: {
   residentId: string;
   rentRecordId: string;
@@ -79,6 +80,7 @@ export async function submitPayment({
   screenshotPath?: string;
   remarks?: string;
   planType?: 'monthly' | 'quarterly' | 'yearly';
+  callerRole?: string;
 }) {
   await connectDB();
   const rentRecord = await RentRecord.findById(rentRecordId);
@@ -99,16 +101,28 @@ export async function submitPayment({
     throw new Error('Assigned room rent is invalid. Please contact management.');
   }
 
-  const durationMonths = planType === 'yearly' ? 12 : planType === 'quarterly' ? 6 : 1;
+  const ownerAssignedPlan: 'monthly' | 'quarterly' | 'yearly' =
+    (rentRecord.planType as any) || (resident.paymentPlan as any) || 'monthly';
+
+  if (callerRole === 'resident' && planType && planType !== ownerAssignedPlan) {
+    throw new Error('Billing plan is assigned by your PG owner and cannot be changed by the tenant.');
+  }
+
+  const effectivePlanType: 'monthly' | 'quarterly' | 'yearly' =
+    callerRole === 'resident' ? ownerAssignedPlan : planType || ownerAssignedPlan;
+
+  const durationMonths = effectivePlanType === 'yearly' ? 12 : effectivePlanType === 'quarterly' ? 6 : 1;
   const period = calculatePeriod(rentRecord.rentMonth, durationMonths);
   const periodCovered = `${period.start} to ${period.end}`;
 
-  const settings = await AppSettings.findOne();
+  const settings = await AppSettings.findOne(
+    resident.organizationId ? { organizationId: resident.organizationId } : {}
+  );
   const discountsAllowed = settings?.planDiscounts?.enablePlanDiscounts === true;
   const discountPct = discountsAllowed
-    ? (planType === 'yearly'
+    ? (effectivePlanType === 'yearly'
         ? settings?.planDiscounts?.yearlyDiscountPercent || 0
-        : planType === 'quarterly'
+        : effectivePlanType === 'quarterly'
         ? settings?.planDiscounts?.quarterlyDiscountPercent || 0
         : settings?.planDiscounts?.monthlyDiscountPercent || 0)
     : 0;
@@ -140,9 +154,9 @@ export async function submitPayment({
     }
   }
 
-  // If selecting quarterly or yearly, update RentRecord to reflect the chosen plan
-  if (planType !== 'monthly') {
-    rentRecord.planType = planType;
+  // Only allow admin caller to override an unpaid rent record's billing plan
+  if (callerRole !== 'resident' && effectivePlanType !== (rentRecord.planType || 'monthly')) {
+    rentRecord.planType = effectivePlanType;
     rentRecord.planDurationMonths = durationMonths;
     rentRecord.periodCoveredStart = period.start;
     rentRecord.periodCoveredEnd = period.end;
@@ -156,7 +170,7 @@ export async function submitPayment({
     residentId,
     rentRecordId,
     rentMonth: rentRecord.rentMonth,
-    planType,
+    planType: effectivePlanType,
     planDurationMonths: durationMonths,
     periodCovered,
     amount,
@@ -185,7 +199,7 @@ export async function submitPayment({
       tenantPhone: resident.phone,
       pgName: property?.name || 'HostTech PG',
       roomNumber,
-      rentMonth: `${rentRecord.rentMonth} (${planType.toUpperCase()} - ${periodCovered})`,
+      rentMonth: `${rentRecord.rentMonth} (${effectivePlanType.toUpperCase()} - ${periodCovered})`,
       amountPaid: amount,
       paymentMethod,
       transactionId: transactionId || '',

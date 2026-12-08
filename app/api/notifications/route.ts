@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { assertResidentOwnership, resolveScopedPropertyIds, ScopeHttpError } from '@/lib/ownerScope';
 import { Notification } from '@/models/Notification';
 import { User } from '@/models/User';
 
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (targetResidentId) {
+        await assertResidentOwnership(auth.user, targetResidentId);
         const { ResidentProfile } = await import('@/models/ResidentProfile');
         const profile = await ResidentProfile.findById(targetResidentId);
         if (profile) {
@@ -49,11 +51,21 @@ export async function POST(req: NextRequest) {
           });
         }
       } else {
-        // Broadcast to all active resident users
-        const { User } = await import('@/models/User');
-        const residents = await User.find({ role: 'resident', isActive: true });
-        const notifs = residents.map(u => ({
-          recipientId: u._id,
+        // Broadcast strictly to active residents belonging to this PG owner
+        const { ResidentProfile } = await import('@/models/ResidentProfile');
+        const propertyIds = await resolveScopedPropertyIds(auth.user);
+        const ownerResidents =
+          propertyIds === undefined
+            ? await ResidentProfile.find({ status: { $in: ['Active', 'Notice Period'] } }).select('userId')
+            : propertyIds.length > 0
+            ? await ResidentProfile.find({
+                propertyId: { $in: propertyIds },
+                status: { $in: ['Active', 'Notice Period'] },
+              }).select('userId')
+            : [];
+        const uniqueUserIds = Array.from(new Set(ownerResidents.map((r) => String(r.userId))));
+        const notifs = uniqueUserIds.map((uId) => ({
+          recipientId: uId,
           title,
           message,
           type,

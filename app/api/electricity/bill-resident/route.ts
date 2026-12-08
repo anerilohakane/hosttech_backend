@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { assertPropertyOwnership, ScopeHttpError } from '@/lib/ownerScope';
 import { AppSettings } from '@/models/AppSettings';
 import { ResidentProfile } from '@/models/ResidentProfile';
 import { RentRecord } from '@/models/RentRecord';
@@ -26,6 +27,8 @@ export async function POST(req: NextRequest) {
     if (!resident) {
       return NextResponse.json({ error: 'Resident profile not found.' }, { status: 404 });
     }
+
+    await assertPropertyOwnership(auth.user, resident.propertyId);
 
     const settings = await AppSettings.findOne(auth.user.organizationId ? { organizationId: auth.user.organizationId } : {});
     const isPerUnit = settings?.electricityBillingType !== 'fixed_monthly';

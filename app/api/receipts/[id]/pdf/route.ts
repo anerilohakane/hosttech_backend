@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { assertPropertyOwnership, ScopeHttpError } from '@/lib/ownerScope';
 import { PaymentReceipt } from '@/models/PaymentReceipt';
 import { PGProperty } from '@/models/PGProperty';
 import { ResidentProfile } from '@/models/ResidentProfile';
@@ -17,8 +18,12 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       return NextResponse.json({ error: 'Receipt not found' }, { status: 404 });
     }
 
-    if (auth.user.role === 'resident' && auth.user.residentId !== receipt.residentId.toString()) {
-      return NextResponse.json({ error: 'Access denied: cannot access another resident receipt' }, { status: 403 });
+    if (auth.user.role === 'resident') {
+      if (auth.user.residentId !== receipt.residentId.toString()) {
+        return NextResponse.json({ error: 'Access denied: cannot access another resident receipt' }, { status: 403 });
+      }
+    } else {
+      await assertPropertyOwnership(auth.user, receipt.propertyId);
     }
 
     const property = await PGProperty.findById(receipt.propertyId);
@@ -34,6 +39,9 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       },
     });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

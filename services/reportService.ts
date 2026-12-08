@@ -8,12 +8,27 @@ import { PaymentReceipt } from '@/models/PaymentReceipt';
 import { SecurityDeposit } from '@/models/SecurityDeposit';
 import { Complaint } from '@/models/Complaint';
 
-export async function getAdminDashboardStats(propertyId?: string, month?: string) {
+export async function getAdminDashboardStats(
+  propertyIdOrScope?: string | { propertyIds?: any[] },
+  month?: string
+) {
   await connectDB();
   const currentMonth = month || new Date().toISOString().slice(0, 7);
 
-  const propQuery = propertyId ? { _id: propertyId } : {};
-  const relPropQuery = propertyId ? { propertyId } : {};
+  const propertyId = typeof propertyIdOrScope === 'string' ? propertyIdOrScope : undefined;
+  const propertyIds =
+    typeof propertyIdOrScope === 'object' && propertyIdOrScope ? propertyIdOrScope.propertyIds : undefined;
+
+  const propQuery = propertyId
+    ? { _id: propertyId }
+    : propertyIds !== undefined
+    ? { _id: { $in: propertyIds } }
+    : {};
+  const relPropQuery = propertyId
+    ? { propertyId }
+    : propertyIds !== undefined
+    ? { propertyId: { $in: propertyIds } }
+    : {};
 
   // Properties, Rooms, Capacities
   const totalProperties = await PGProperty.countDocuments(propQuery);
@@ -64,8 +79,16 @@ export async function getAdminDashboardStats(propertyId?: string, month?: string
   const deposits = await SecurityDeposit.find(relPropQuery);
   const securityDepositTotal = deposits.reduce((acc, d) => acc + d.depositReceived, 0);
 
-  // Pending Payment Verifications
-  const pendingVerifications = await PaymentSubmission.countDocuments({ status: 'Pending' });
+  // Pending Payment Verifications (strictly scoped to owner residents)
+  const ownerResidentDocs = await ResidentProfile.find(relPropQuery).select('_id');
+  const ownerResidentIds = ownerResidentDocs.map((r) => r._id);
+  const subScopeFilter =
+    propertyId || propertyIds !== undefined ? { residentId: { $in: ownerResidentIds } } : {};
+
+  const pendingVerifications = await PaymentSubmission.countDocuments({
+    status: 'Pending',
+    ...subScopeFilter,
+  });
 
   // Plan Breakdown Statistics (Monthly, Quarterly, Yearly)
   const allActiveResidents = await ResidentProfile.find({ ...relPropQuery, status: 'Active' });
@@ -92,7 +115,7 @@ export async function getAdminDashboardStats(propertyId?: string, month?: string
     .sort({ createdAt: -1 })
     .limit(5);
 
-  const recentPayments = await PaymentSubmission.find()
+  const recentPayments = await PaymentSubmission.find(subScopeFilter)
     .populate('residentId', 'fullName phone')
     .sort({ createdAt: -1 })
     .limit(5);
@@ -127,10 +150,14 @@ export async function getAdminDashboardStats(propertyId?: string, month?: string
   };
 }
 
-export async function getRentReport(filters: { propertyId?: string; month?: string }) {
+export async function getRentReport(filters: { propertyId?: string; propertyIds?: any[]; month?: string }) {
   await connectDB();
   const query: any = {};
-  if (filters.propertyId) query.propertyId = filters.propertyId;
+  if (filters.propertyId) {
+    query.propertyId = filters.propertyId;
+  } else if (filters.propertyIds !== undefined) {
+    query.propertyId = { $in: filters.propertyIds };
+  }
   if (filters.month) query.rentMonth = filters.month;
 
   return RentRecord.find(query)
@@ -140,10 +167,14 @@ export async function getRentReport(filters: { propertyId?: string; month?: stri
     .sort({ rentMonth: -1 });
 }
 
-export async function getCollectionReport(filters: { propertyId?: string; paymentMethod?: string }) {
+export async function getCollectionReport(filters: { propertyId?: string; propertyIds?: any[]; paymentMethod?: string }) {
   await connectDB();
   const query: any = {};
-  if (filters.propertyId) query.propertyId = filters.propertyId;
+  if (filters.propertyId) {
+    query.propertyId = filters.propertyId;
+  } else if (filters.propertyIds !== undefined) {
+    query.propertyId = { $in: filters.propertyIds };
+  }
   if (filters.paymentMethod) query.paymentMethod = filters.paymentMethod;
 
   return PaymentReceipt.find(query)

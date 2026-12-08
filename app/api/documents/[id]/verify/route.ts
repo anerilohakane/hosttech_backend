@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { assertResidentOwnership, ScopeHttpError } from '@/lib/ownerScope';
+import { connectDB } from '@/lib/db';
+import { ResidentDocument } from '@/models/ResidentDocument';
 import { verifyDocument, rejectDocument } from '@/services/documentService';
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
@@ -9,6 +12,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   }
 
   try {
+    await connectDB();
+    const existing = await ResidentDocument.findById(params.id).select('residentId');
+    if (!existing) {
+      return NextResponse.json({ error: 'Document not found' }, { status: 404 });
+    }
+    await assertResidentOwnership(auth.user, existing.residentId);
+
     const { action, rejectionReason } = await req.json();
     if (action === 'verify') {
       const doc = await verifyDocument({

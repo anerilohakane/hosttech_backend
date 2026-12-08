@@ -8,9 +8,11 @@ export interface IPaymentSubmission extends Document {
   planDurationMonths?: number;
   periodCovered?: string;
   amount: number;
-  paymentMethod: 'UPI' | 'Bank Transfer' | 'Cash';
+  paymentMethod: 'UPI' | 'Bank Transfer' | 'Cash' | 'Razorpay';
   paymentDate: Date;
-  transactionId?: string; // UTR for UPI or Bank Transfer
+  transactionId?: string; // UTR for UPI or Bank Transfer or Razorpay Payment ID
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
   screenshotPath?: string;
   remarks?: string;
   status: 'Pending' | 'Approved' | 'Rejected';
@@ -30,9 +32,11 @@ const PaymentSubmissionSchema = new Schema<IPaymentSubmission>(
     planDurationMonths: { type: Number, default: 1 },
     periodCovered: { type: String },
     amount: { type: Number, required: true },
-    paymentMethod: { type: String, enum: ['UPI', 'Bank Transfer', 'Cash'], default: 'UPI' },
+    paymentMethod: { type: String, enum: ['UPI', 'Bank Transfer', 'Cash', 'Razorpay'], default: 'UPI' },
     paymentDate: { type: Date, required: true, default: Date.now },
     transactionId: { type: String, trim: true },
+    razorpayOrderId: { type: String, trim: true, index: true },
+    razorpayPaymentId: { type: String, trim: true, index: true },
     screenshotPath: { type: String, default: '' },
     remarks: { type: String, default: '' },
     status: { type: String, enum: ['Pending', 'Approved', 'Rejected'], default: 'Pending', index: true },

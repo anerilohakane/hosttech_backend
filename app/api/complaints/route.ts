@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
-import { getComplaints, createComplaint, updateComplaintStatus } from '@/services/complaintService';
+import { assertResidentOwnership, resolveScopedPropertyIds, ScopeHttpError } from '@/lib/ownerScope';
+import { getComplaints, createComplaint } from '@/services/complaintService';
 
 export async function GET(req: NextRequest) {
   const auth = requireAuth(req);
@@ -16,11 +17,21 @@ export async function GET(req: NextRequest) {
 
     if (auth.user.role === 'resident') {
       residentId = auth.user.residentId;
+      const complaints = await getComplaints({ residentId, status });
+      return NextResponse.json({ success: true, complaints });
     }
 
-    const complaints = await getComplaints({ propertyId, residentId, status });
+    const propertyIds = await resolveScopedPropertyIds(auth.user, propertyId);
+    if (residentId) {
+      await assertResidentOwnership(auth.user, residentId);
+    }
+
+    const complaints = await getComplaints({ propertyId, propertyIds, residentId, status });
     return NextResponse.json({ success: true, complaints });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

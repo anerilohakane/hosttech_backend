@@ -158,6 +158,22 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // 3. Notify PG Owners whose subscription has < 7 days left or expired
+    let subscriptionNotificationsSent = 0;
+    try {
+      const { Organization } = await import('@/models/Organization');
+      const { ensureOwnerSubscriptionExpiryNotification } = await import(
+        '@/services/subscriptionRenewalService'
+      );
+      const orgs = await Organization.find({ status: { $in: ['active', 'trial', 'expired'] } });
+      for (const org of orgs) {
+        const res = await ensureOwnerSubscriptionExpiryNotification(org, { forceSend: forceSendAll });
+        if (res.notified) subscriptionNotificationsSent++;
+      }
+    } catch (subErr: any) {
+      console.error('[Cron Subscription Expiry Reminder Error]:', subErr?.message || subErr);
+    }
+
     return NextResponse.json({
       success: true,
       message: 'Scheduled occupancy-cycle cron execution completed',
@@ -165,6 +181,7 @@ export async function POST(req: NextRequest) {
       rentGeneration: rentGenResult,
       inAppRemindersSent,
       emailsSent,
+      subscriptionNotificationsSent,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

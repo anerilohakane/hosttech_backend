@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { resolveScopedPropertyIds, ScopeHttpError } from '@/lib/ownerScope';
 import { getAdminDashboardStats, getRentReport, getCollectionReport } from '@/services/reportService';
 import { generateExcelBuffer } from '@/lib/excel';
 
@@ -15,14 +16,15 @@ export async function GET(req: NextRequest) {
     const propertyId = url.searchParams.get('propertyId') || undefined;
     const month = url.searchParams.get('month') || undefined;
     const format = url.searchParams.get('format') || 'json';
+    const propertyIds = await resolveScopedPropertyIds(auth.user, propertyId);
 
     if (type === 'dashboard') {
-      const stats = await getAdminDashboardStats(propertyId, month);
+      const stats = await getAdminDashboardStats({ propertyIds }, month);
       return NextResponse.json({ success: true, ...stats });
     }
 
     if (type === 'rent') {
-      const records = await getRentReport({ propertyId, month });
+      const records = await getRentReport({ propertyId, propertyIds, month });
       if (format === 'excel') {
         const rows = records.map((r: any) => ({
           'Resident Name': r.residentId?.fullName,
@@ -53,7 +55,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (type === 'collection') {
-      const records = await getCollectionReport({ propertyId });
+      const records = await getCollectionReport({ propertyId, propertyIds });
       if (format === 'excel') {
         const rows = records.map((r: any) => ({
           'Receipt No': r.receiptNumber,

@@ -3,17 +3,26 @@ import { Room } from '@/models/Room';
 import { Bed } from '@/models/Bed';
 import { ResidentProfile } from '@/models/ResidentProfile';
 
-export async function getRooms(propertyId?: string, organizationId?: string) {
+export async function getRooms(propertyId?: string, organizationId?: string, propertyIds?: any[]) {
   await connectDB();
   const query: any = {};
-  if (propertyId) query.propertyId = propertyId;
+  if (propertyId) {
+    query.propertyId = propertyId;
+  } else if (propertyIds !== undefined) {
+    query.propertyId = { $in: propertyIds };
+  }
   if (organizationId) query.organizationId = organizationId;
   const rooms = await Room.find(query).populate('propertyId', 'name').sort({ floor: 1, roomNumber: 1 });
 
-  // Get active residents occupying each room
-  const activeResidents = await ResidentProfile.find({
-    status: { $in: ['Active', 'Notice Period'] },
-  }).select('fullName phone monthlyRent occupancyType roomId');
+  // Get active residents occupying only scoped rooms
+  const roomIds = rooms.map((r) => r._id);
+  const activeResidents =
+    roomIds.length > 0
+      ? await ResidentProfile.find({
+          roomId: { $in: roomIds },
+          status: { $in: ['Active', 'Notice Period'] },
+        }).select('fullName phone monthlyRent occupancyType roomId')
+      : [];
 
   const occupantsByRoom: Record<string, any[]> = {};
   for (const res of activeResidents) {
@@ -65,10 +74,14 @@ export async function updateRoom(id: string, data: Partial<any>) {
   return updated;
 }
 
-export async function getBeds(propertyId?: string, roomId?: string) {
+export async function getBeds(propertyId?: string, roomId?: string, propertyIds?: any[]) {
   await connectDB();
   const query: any = {};
-  if (propertyId) query.propertyId = propertyId;
+  if (propertyId) {
+    query.propertyId = propertyId;
+  } else if (propertyIds !== undefined) {
+    query.propertyId = { $in: propertyIds };
+  }
   if (roomId) query.roomId = roomId;
   return Bed.find(query).populate('currentResidentId', 'fullName phone email').sort({ bedNumber: 1 });
 }

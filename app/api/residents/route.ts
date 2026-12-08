@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import {
+  assertPropertyOwnership,
+  resolveOwnerScope,
+  resolveScopedPropertyIds,
+  ScopeHttpError,
+} from '@/lib/ownerScope';
 import { getResidents, registerResident } from '@/services/residentService';
 
 export async function GET(req: NextRequest) {
@@ -13,18 +19,32 @@ export async function GET(req: NextRequest) {
     const propertyId = url.searchParams.get('propertyId') || undefined;
     const status = url.searchParams.get('status') || undefined;
     const search = url.searchParams.get('search') || undefined;
-    const organizationId = auth.user.role !== 'vendor' ? auth.user.organizationId : undefined;
 
     // If resident user, can only view self
     if (auth.user.role === 'resident') {
-      const residents = await getResidents({ propertyId: auth.user.propertyId, organizationId });
-      const self = residents.filter((r) => r.userId.toString() === auth.user.userId);
+      const { ResidentProfile } = await import('@/models/ResidentProfile');
+      const { connectDB } = await import('@/lib/db');
+      await connectDB();
+      const self = await ResidentProfile.find({ userId: auth.user.userId })
+        .populate('propertyId', 'name address city')
+        .populate('roomId', 'roomNumber floor roomType rentalType defaultRent');
       return NextResponse.json({ success: true, residents: self });
     }
 
-    const residents = await getResidents({ propertyId, status, search, organizationId });
+    const scopedPropertyIds = await resolveScopedPropertyIds(auth.user, propertyId);
+    const scope = await resolveOwnerScope(auth.user);
+    const residents = await getResidents({
+      propertyId,
+      propertyIds: scopedPropertyIds,
+      status,
+      search,
+      organizationId: scope.isVendor ? undefined : scope.organizationId,
+    });
     return NextResponse.json({ success: true, residents });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
@@ -37,14 +57,22 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    const scope = await resolveOwnerScope(auth.user);
+    const targetPropId = body.propertyId || auth.user.propertyId || scope.allowedPropertyIds[0];
+    await assertPropertyOwnership(auth.user, targetPropId);
+
     const resident = await registerResident({
       ...body,
-      organizationId: auth.user.organizationId,
+      propertyId: targetPropId,
+      organizationId: scope.organizationId || auth.user.organizationId,
       adminId: auth.user.userId,
       adminName: auth.user.name,
     });
     return NextResponse.json({ success: true, resident }, { status: 201 });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 400 });
   }
 }

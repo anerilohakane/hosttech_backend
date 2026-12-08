@@ -4,10 +4,14 @@ import { DepositTransaction } from '@/models/DepositTransaction';
 import { ResidentProfile } from '@/models/ResidentProfile';
 import { logAudit } from '@/lib/audit';
 
-export async function getDeposits(filters: { propertyId?: string; residentId?: string } = {}) {
+export async function getDeposits(filters: { propertyId?: string; propertyIds?: any[]; residentId?: string } = {}) {
   await connectDB();
   const query: any = {};
-  if (filters.propertyId) query.propertyId = filters.propertyId;
+  if (filters.propertyId) {
+    query.propertyId = filters.propertyId;
+  } else if (filters.propertyIds !== undefined) {
+    query.propertyId = { $in: filters.propertyIds };
+  }
   if (filters.residentId) query.residentId = filters.residentId;
 
   return SecurityDeposit.find(query)

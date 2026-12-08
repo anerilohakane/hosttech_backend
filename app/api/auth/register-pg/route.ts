@@ -6,6 +6,7 @@ import { PGProperty } from '@/models/PGProperty';
 import { Room } from '@/models/Room';
 import { AppSettings } from '@/models/AppSettings';
 import { hashPassword, signToken } from '@/lib/auth';
+import { normalizeAndValidateOnboardingBanking } from '@/lib/bank';
 import { sendWelcomeEmail } from '@/lib/emailService';
 import crypto from 'crypto';
 
@@ -37,7 +38,13 @@ export async function POST(req: NextRequest) {
       chargeElectricity = false,
       electricityRate = 10,
       facilities = ['High Speed Wi-Fi', 'Daily Housekeeping', 'Power Backup'],
-      // Step 4: Plan & Payment Details
+      // Step 4: Bank & UPI Details
+      bankDetails,
+      accountName,
+      bankName,
+      accountNumber,
+      ifscCode,
+      // Step 5: Plan & Payment Details
       planId = 'starter',
       billingCycle = 'monthly',
       paymentMethod = 'upi',
@@ -64,6 +71,15 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
+
+    const bankingCheck = normalizeAndValidateOnboardingBanking(
+      { bankDetails, accountName, bankName, accountNumber, ifscCode, upiId },
+      { requireBankDetails: false }
+    );
+    if (!bankingCheck.ok || !bankingCheck.data) {
+      return NextResponse.json({ error: bankingCheck.error || 'Invalid bank details.' }, { status: 400 });
+    }
+    const { bankDetails: cleanBankDetails, upiId: cleanUpiId } = bankingCheck.data;
 
     // Generate system password if not provided or enforce secure system-generated password
     const rawPassword = password && password.trim() ? password.trim() : `Host@${crypto.randomBytes(3).toString('hex').toUpperCase()}#${Math.floor(100 + Math.random() * 900)}`;
@@ -105,10 +121,20 @@ export async function POST(req: NextRequest) {
       billingCycle: billingCycle === 'yearly' ? 'yearly' : 'monthly',
       paymentDetails: {
         method: paymentMethod || 'upi',
-        upiId: paymentMethod === 'upi' ? upiId : undefined,
+        upiId: paymentMethod === 'upi' ? cleanUpiId || upiId : undefined,
         cardLast4: paymentMethod === 'card' && cardNumber ? cardNumber.replace(/\s+/g, '').slice(-4) : undefined,
         cardName: paymentMethod === 'card' ? cardName : undefined,
       },
+      ...(cleanUpiId
+        ? {
+            upiDetails: {
+              upiId: cleanUpiId,
+              accountHolderName: cleanBankDetails.accountName || ownerName,
+              verificationStatus: 'FORMAT_VALIDATED',
+              updatedAt: now,
+            },
+          }
+        : {}),
       subscriptionStartDate: now,
       subscriptionEndDate: trialEndsAt,
       trialEndsAt,
@@ -218,6 +244,13 @@ export async function POST(req: NextRequest) {
       allowPartialPayment: true,
       allowAdvancePayment: false,
       autoVerifyDocuments: false,
+      upiId: cleanUpiId || '',
+      bankDetails: {
+        accountName: cleanBankDetails.accountName || '',
+        accountNumber: cleanBankDetails.accountNumber || '',
+        ifscCode: cleanBankDetails.ifscCode || '',
+        bankName: cleanBankDetails.bankName || '',
+      },
       chargeElectricitySeparately: Boolean(chargeElectricity),
       electricityRatePerUnit: Number(electricityRate) || 10,
       complaintCategories: ['Water', 'Electricity', 'Wi-Fi', 'Cleaning', 'Food', 'Maintenance', 'Other'],

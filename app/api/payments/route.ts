@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
+import { assertResidentOwnership, getScopedResidentIds, ScopeHttpError } from '@/lib/ownerScope';
 import { connectDB } from '@/lib/db';
 import { submitPayment } from '@/services/paymentService';
 import { PaymentSubmission } from '@/models/PaymentSubmission';
@@ -17,13 +18,21 @@ export async function GET(req: NextRequest) {
     const status = url.searchParams.get('status') || undefined;
     let residentId = url.searchParams.get('residentId') || undefined;
 
-    if (auth.user.role === 'resident') {
-      residentId = auth.user.residentId;
-    }
-
     const query: any = {};
     if (status) query.status = status;
-    if (residentId) query.residentId = residentId;
+
+    if (auth.user.role === 'resident') {
+      residentId = auth.user.residentId;
+      query.residentId = residentId;
+    } else if (residentId) {
+      await assertResidentOwnership(auth.user, residentId);
+      query.residentId = residentId;
+    } else {
+      const scopedResidentIds = await getScopedResidentIds(auth.user);
+      if (scopedResidentIds !== undefined) {
+        query.residentId = { $in: scopedResidentIds };
+      }
+    }
 
     const submissions = await PaymentSubmission.find(query)
       .populate('residentId', 'fullName phone')
@@ -32,6 +41,9 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ success: true, payments: submissions });
   } catch (err: any) {
+    if (err instanceof ScopeHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
@@ -49,7 +61,7 @@ export async function POST(req: NextRequest) {
     const paymentMethod = (formData.get('paymentMethod') as any) || 'UPI';
     const transactionId = (formData.get('transactionId') as string) || '';
     const remarks = (formData.get('remarks') as string) || '';
-    const planType = (formData.get('planType') as any) || 'monthly';
+    const planType = (formData.get('planType') as any) || undefined;
     const screenshot = formData.get('screenshot') as File | null;
 
     let residentId = auth.user.residentId;
@@ -60,6 +72,8 @@ export async function POST(req: NextRequest) {
     if (!residentId || !rentRecordId || !amount) {
       return NextResponse.json({ error: 'Missing required payment submission fields' }, { status: 400 });
     }
+
+    await assertResidentOwnership(auth.user, residentId);
 
     // Strict validation for transaction ID and payment proof
     const cleanTxn = transactionId.trim();
@@ -87,6 +101,7 @@ export async function POST(req: NextRequest) {
       screenshotPath,
       remarks,
       planType,
+      callerRole: auth.user.role,
     });
 
     return NextResponse.json({ success: true, submission }, { status: 201 });

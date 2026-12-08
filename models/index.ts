@@ -16,3 +16,7 @@ export * from './Complaint';
 export * from './Notification';
 export * from './AuditLog';
 export * from './AppSettings';
+export * from './PaymentTransaction';
+export * from './WebhookEventLog';
+export * from './PendingPgRegistration';
+export * from './TenantUpiPayment';
