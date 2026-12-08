@@ -124,8 +124,13 @@ export interface TenantWelcomeEmailParams {
   username: string;
   password: string;
   monthlyRent: number;
+  paymentPlan?: 'monthly' | 'quarterly' | 'yearly';
+  totalPlanRent?: number;
+  rentPaid?: number;
+  rentPending?: number;
   securityDeposit: number;
   securityDepositPaid?: number;
+  supportEmail?: string;
 }
 
 export async function sendTenantWelcomeEmail({
@@ -136,143 +141,243 @@ export async function sendTenantWelcomeEmail({
   username,
   password,
   monthlyRent,
+  paymentPlan = 'monthly',
+  totalPlanRent,
+  rentPaid = 0,
+  rentPending,
   securityDeposit,
   securityDepositPaid = 0,
+  supportEmail,
 }: TenantWelcomeEmailParams) {
   const fromEmail = DEFAULT_FROM_EMAIL;
   const fromName = DEFAULT_FROM_NAME;
   const baseUrl = BASE_APP_URL;
   const changePasswordLink = `${baseUrl}/reset-password?email=${encodeURIComponent(username)}`;
+  const contactSupportEmail = supportEmail || DEFAULT_FROM_EMAIL;
 
-  const depositDue = Math.max(0, (securityDeposit || 0) - (securityDepositPaid || 0));
-  const isPartiallyPaid = (securityDepositPaid || 0) > 0 && depositDue > 0;
-  const isFullyPaid = (securityDepositPaid || 0) >= (securityDeposit || 0) && (securityDeposit || 0) > 0;
+  const agreedRent = totalPlanRent !== undefined ? totalPlanRent : monthlyRent || 0;
+  const paidRent = Math.max(0, rentPaid || 0);
+  const pendingRent = rentPending !== undefined ? Math.max(0, rentPending) : Math.max(0, agreedRent - paidRent);
+
+  const totalDeposit = Math.max(0, securityDeposit || 0);
+  const paidDeposit = Math.max(0, securityDepositPaid || 0);
+  const pendingDeposit = Math.max(0, totalDeposit - paidDeposit);
+
+  const totalPendingToPay = pendingRent + pendingDeposit;
+  const planLabel = paymentPlan === 'yearly' ? 'Yearly (12 Months)' : paymentPlan === 'quarterly' ? 'Quarterly (6 Months)' : 'Monthly (1 Month)';
 
   const htmlContent = `
     <!DOCTYPE html>
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Welcome to ${pgName}</title>
+      <title>Welcome to HostTech - ${pgName}</title>
       <style>
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f9; margin: 0; padding: 20px; color: #1e293b; }
         .container { max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border: 1px solid #e2e8f0; }
         .header { background: linear-gradient(135deg, #1b494f 0%, #326D75 100%); padding: 32px 24px; text-align: center; color: #ffffff; }
-        .header h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff; }
+        .header h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff; }
         .header p { margin: 8px 0 0; color: #fef08a; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.2px; }
-        .body-content { padding: 32px 28px; line-height: 1.6; }
-        .greeting { font-size: 18px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }
-        
-        .stay-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; margin: 20px 0; }
-        .stay-grid { width: 100%; border-collapse: collapse; }
-        .stay-grid td { padding: 8px; vertical-align: top; }
-        .stay-item-label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; }
-        .stay-item-val { font-size: 16px; font-weight: 800; color: #0f172a; margin-top: 4px; }
-        .deposit-badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-left: 6px; }
-        
-        .deposit-table { width: 100%; margin-top: 10px; border-collapse: separate; border-spacing: 6px; }
-        .deposit-box { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; text-align: center; }
-        
-        .cred-box { background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; padding: 20px; margin: 20px 0; }
-        .cred-item { margin-bottom: 12px; font-size: 14px; }
-        .cred-label { color: #166534; font-weight: 700; display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px; }
-        .cred-value { font-size: 16px; font-weight: 800; color: #14532d; font-family: monospace; letter-spacing: 0.5px; }
-        .btn-change { display: inline-block; background-color: #326D75; color: #ffffff !important; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: 700; font-size: 14px; margin-top: 8px; }
-        .note { font-size: 13px; color: #64748b; margin-top: 18px; line-height: 1.5; }
-        .footer { padding: 20px; text-align: center; background: #f8fafc; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+        .body-content { padding: 32px 28px; line-height: 1.65; color: #334155; font-size: 15px; }
+        .greeting { font-size: 17px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }
+        h3.section-title { font-size: 16px; font-weight: 800; color: #0f172a; margin: 24px 0 12px; }
+        .cred-box { background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin: 16px 0 22px; }
+        .cred-row { margin-bottom: 10px; font-size: 14px; color: #334155; }
+        .cred-row:last-child { margin-bottom: 0; }
+        .cred-label { font-weight: 700; color: #0f172a; }
+        .cred-mono { font-family: monospace; font-weight: 700; color: #1b494f; background: #e6f4f1; padding: 2px 7px; border-radius: 5px; }
+        .summary-box { background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin: 16px 0 22px; }
+        .summary-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        .summary-table td { padding: 6px 0; color: #334155; }
+        .summary-table td.val { text-align: right; font-weight: 700; color: #0f172a; }
+        .total-pending-bar { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: ${totalPendingToPay > 0 ? '#fef2f2' : '#f0fdf4'}; border: 1px solid ${totalPendingToPay > 0 ? '#fecaca' : '#bbf7d0'}; }
+        .btn-change { display: inline-block; background-color: #326D75; color: #ffffff !important; text-decoration: none; padding: 11px 22px; border-radius: 8px; font-weight: 700; font-size: 14px; margin-top: 6px; }
+        ol.steps, ul.features { padding-left: 20px; margin: 8px 0 18px; color: #334155; }
+        ol.steps li, ul.features li { margin-bottom: 6px; }
+        .signoff { margin-top: 24px; color: #0f172a; }
+        .footer { padding: 20px; text-align: center; background: #f8fafc; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; }
       </style>
     </head>
     <body>
       <div class="container">
         <div class="header">
-          <h1>${pgName}</h1>
-          <p>Powered by HostTech Portal</p>
+          <h1>HostTech</h1>
+          <p>${pgName}</p>
         </div>
         <div class="body-content">
-          <div class="greeting">Welcome, ${tenantName}! 👋</div>
-          <p style="color: #334155; margin-bottom: 18px;">
-            Your accommodation at <strong>${pgName}</strong> has been confirmed. Below are your room details, security deposit status, and your personal login credentials for the <strong>Resident Portal</strong>:
+          <div class="greeting">Hi ${tenantName},</div>
+          <p style="margin: 0 0 12px; font-size: 16px; font-weight: 700; color: #0f172a;">
+            Welcome to <strong>HostTech!</strong> 🎉
+          </p>
+          <p style="margin: 0 0 14px;">
+            We're happy to have you as a tenant at <strong>${pgName}</strong>.
+          </p>
+          <p style="margin: 0 0 18px;">
+            Your tenant account has been successfully created. You can now log in to the HostTech app to manage your accommodation details, view your rent information, make payments, and stay updated with important notifications.
           </p>
 
-          <div class="stay-card">
-            <table class="stay-grid">
+          <h3 class="section-title">Your Login Credentials</h3>
+          <div class="cred-box">
+            <div class="cred-row">
+              <span class="cred-label">Login Email:</span> <span class="cred-mono">${username}</span>
+            </div>
+            <div class="cred-row">
+              <span class="cred-label">Temporary Password:</span> <span class="cred-mono">${password}</span>
+            </div>
+            <div class="cred-row">
+              <span class="cred-label">PG / Hostel Name:</span> <strong>${pgName}</strong>
+            </div>
+            <div class="cred-row">
+              <span class="cred-label">Room Number:</span> <strong>Room ${roomNumber}</strong>
+            </div>
+            <div style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #cbd5e1; text-align: center;">
+              <a href="${changePasswordLink}" class="btn-change" target="_blank">Change Password</a>
+            </div>
+          </div>
+
+          <h3 class="section-title">Payment &amp; Pending Balance Summary</h3>
+          <div class="summary-box">
+            <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; color: #326D75; margin-bottom: 6px; letter-spacing: 0.5px;">
+              Accommodation Rent (${planLabel})
+            </div>
+            <table class="summary-table">
               <tr>
-                <td style="width: 50%;">
-                  <div class="stay-item-label">Allocated Room</div>
-                  <div class="stay-item-val" style="color: #326D75;">Room ${roomNumber}</div>
-                </td>
-                <td style="width: 50%;">
-                  <div class="stay-item-label">Monthly Room Rent</div>
-                  <div class="stay-item-val" style="color: #16a34a;">₹${monthlyRent?.toLocaleString('en-IN')}/mo</div>
-                </td>
+                <td>Total Plan Rent:</td>
+                <td class="val">₹${agreedRent.toLocaleString('en-IN')}</td>
+              </tr>
+              <tr>
+                <td>Rent Paid:</td>
+                <td class="val" style="color: #15803d;">₹${paidRent.toLocaleString('en-IN')}</td>
+              </tr>
+              <tr>
+                <td>Pending Rent to Pay:</td>
+                <td class="val" style="color: ${pendingRent > 0 ? '#b91c1c' : '#15803d'};">₹${pendingRent.toLocaleString('en-IN')}</td>
               </tr>
             </table>
 
-            <div style="border-top: 1px dashed #cbd5e1; padding-top: 12px; margin-top: 8px;">
-              <div class="stay-item-label">
-                Security Deposit Breakdown:
-                ${isFullyPaid
-      ? '<span class="deposit-badge" style="background: #dcfce7; color: #15803d;">Fully Paid</span>'
-      : isPartiallyPaid
-        ? '<span class="deposit-badge" style="background: #fef9c3; color: #854d0e;">Partially Paid</span>'
-        : '<span class="deposit-badge" style="background: #fee2e2; color: #b91c1c;">Pending</span>'
-    }
+            <div style="border-top: 1px dashed #cbd5e1; margin: 12px 0; padding-top: 12px;">
+              <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; color: #326D75; margin-bottom: 6px; letter-spacing: 0.5px;">
+                Security Deposit
               </div>
-              <table class="deposit-table">
+              <table class="summary-table">
                 <tr>
-                  <td class="deposit-box">
-                    <span style="color: #64748b; font-size: 11px; font-weight: 600; display: block;">Total Deposit</span>
-                    <strong style="color: #0f172a; font-size: 15px;">₹${(securityDeposit || 0).toLocaleString('en-IN')}</strong>
-                  </td>
-                  <td class="deposit-box">
-                    <span style="color: #64748b; font-size: 11px; font-weight: 600; display: block;">Amount Paid</span>
-                    <strong style="color: #15803d; font-size: 15px;">₹${(securityDepositPaid || 0).toLocaleString('en-IN')}</strong>
-                  </td>
-                  <td class="deposit-box">
-                    <span style="color: #64748b; font-size: 11px; font-weight: 600; display: block;">Remaining Due</span>
-                    <strong style="color: ${depositDue > 0 ? '#b91c1c' : '#15803d'}; font-size: 15px;">
-                      ₹${depositDue.toLocaleString('en-IN')}
-                    </strong>
+                  <td>Total Security Deposit:</td>
+                  <td class="val">₹${totalDeposit.toLocaleString('en-IN')}</td>
+                </tr>
+                <tr>
+                  <td>Deposit Paid:</td>
+                  <td class="val" style="color: #15803d;">₹${paidDeposit.toLocaleString('en-IN')}</td>
+                </tr>
+                <tr>
+                  <td>Pending Deposit to Pay:</td>
+                  <td class="val" style="color: ${pendingDeposit > 0 ? '#b91c1c' : '#15803d'};">₹${pendingDeposit.toLocaleString('en-IN')}</td>
+                </tr>
+              </table>
+            </div>
+
+            <div class="total-pending-bar">
+              <table class="summary-table">
+                <tr>
+                  <td style="font-weight: 800; color: #0f172a; font-size: 15px;">Total Pending Amount to Pay:</td>
+                  <td class="val" style="font-size: 17px; font-weight: 900; color: ${totalPendingToPay > 0 ? '#b91c1c' : '#15803d'};">
+                    ₹${totalPendingToPay.toLocaleString('en-IN')}
                   </td>
                 </tr>
               </table>
             </div>
           </div>
 
-          <div class="cred-box">
-            <div class="cred-item">
-              <span class="cred-label">Login Username (Your Email)</span>
-              <span class="cred-value">${username}</span>
-            </div>
-            <div class="cred-item">
-              <span class="cred-label">System Generated Password</span>
-              <span class="cred-value">${password}</span>
-            </div>
-            <div style="margin-top: 16px; padding-top: 14px; border-top: 1px dashed #86efac; text-align: center;">
-              <span style="font-size: 12px; color: #166534; display: block; margin-bottom: 10px;">Want to set your own password?</span>
-              <a href="${changePasswordLink}" class="btn-change" target="_blank">Change Password Link</a>
-            </div>
-          </div>
+          <h3 class="section-title">How to Get Started</h3>
+          <ol class="steps">
+            <li>Open the HostTech app.</li>
+            <li>Log in using your registered email and temporary password.</li>
+            <li>Change your password after your first login.</li>
+          </ol>
 
-          <p class="note">
-            💡 <strong>With your account you can:</strong> Pay monthly rent & light bills instantly via UPI QR, view payment breakdowns, download receipts, upload verification documents, and lodge maintenance requests directly.
+          <p style="margin: 14px 0 8px;">You can access your tenant dashboard to:</p>
+          <ul class="features">
+            <li>View your room and accommodation details</li>
+            <li>Check your monthly rent and payment due dates</li>
+            <li>Pay rent monthly, quarterly, or yearly</li>
+            <li>View your payment history and receipts</li>
+            <li>Receive important announcements from your PG owner</li>
+          </ul>
+
+          <p style="margin: 18px 0 14px;">
+            If you have any questions or need assistance, please contact your PG owner or our support team at
+            <a href="mailto:${contactSupportEmail}" style="color: #326D75; font-weight: 700;">${contactSupportEmail}</a>.
           </p>
+
+          <p style="margin: 0 0 18px;">
+            We're glad to have you with us and hope you have a comfortable stay!
+          </p>
+
+          <div class="signoff">
+            Warm regards,<br />
+            <strong>Team HostTech</strong><br />
+            <span style="font-size: 13px; color: #64748b;">PG &amp; Hostel Management Made Simple</span>
+          </div>
         </div>
         <div class="footer">
-          &copy; ${new Date().getFullYear()} HostTech Solutions. All rights reserved.
+          &copy; ${new Date().getFullYear()} Team HostTech &bull; PG &amp; Hostel Management Made Simple
         </div>
       </div>
     </body>
     </html>
   `;
 
+  const textContent = `Hi ${tenantName},
+
+Welcome to HostTech! 🎉
+
+We're happy to have you as a tenant at ${pgName}.
+
+Your tenant account has been successfully created. You can now log in to the HostTech app to manage your accommodation details, view your rent information, make payments, and stay updated with important notifications.
+
+Your Login Credentials
+Login Email: ${username}
+Temporary Password: ${password}
+PG / Hostel Name: ${pgName}
+Room Number: Room ${roomNumber}
+
+Payment & Pending Balance Summary (${planLabel})
+Total Plan Rent: ₹${agreedRent.toLocaleString('en-IN')}
+Rent Paid: ₹${paidRent.toLocaleString('en-IN')}
+Pending Rent: ₹${pendingRent.toLocaleString('en-IN')}
+
+Total Security Deposit: ₹${totalDeposit.toLocaleString('en-IN')}
+Deposit Paid: ₹${paidDeposit.toLocaleString('en-IN')}
+Pending Deposit: ₹${pendingDeposit.toLocaleString('en-IN')}
+
+Total Pending Amount to Pay: ₹${totalPendingToPay.toLocaleString('en-IN')}
+
+How to Get Started
+1. Open the HostTech app.
+2. Log in using your registered email and temporary password.
+3. Change your password after your first login.
+
+You can access your tenant dashboard to:
+- View your room and accommodation details
+- Check your monthly rent and payment due dates
+- Pay rent monthly, quarterly, or yearly
+- View your payment history and receipts
+- Receive important announcements from your PG owner
+
+If you have any questions or need assistance, please contact your PG owner or our support team at ${contactSupportEmail}.
+
+We're glad to have you with us and hope you have a comfortable stay!
+
+Warm regards,
+Team HostTech
+PG & Hostel Management Made Simple`;
+
   try {
     const info = await transporter.sendMail({
       from: `"${fromName}" <${fromEmail}>`,
       to: toEmail,
-      subject: `Welcome to ${pgName} - Your Resident Login Credentials & Deposit Summary`,
+      subject: `Welcome to HostTech! - Login Credentials for ${pgName}`,
       html: htmlContent,
-      text: `Hello ${tenantName},\n\nWelcome to ${pgName}!\n\nYour Room: Room ${roomNumber}\nMonthly Rent: ₹${monthlyRent}\nTotal Security Deposit: ₹${securityDeposit}\nDeposit Paid: ₹${securityDepositPaid}\nDeposit Remaining Due: ₹${depositDue}\n\nYour Login Credentials:\nUsername: ${username}\nPassword: ${password}\n\nLogin URL: ${baseUrl}/login`,
+      text: textContent,
     });
     console.log(`[Email] Tenant welcome credentials sent to ${toEmail}. MessageId: ${info.messageId}`);
     return { success: true, messageId: info.messageId };

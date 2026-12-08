@@ -7,6 +7,7 @@ import { RentRecord } from '@/models/RentRecord';
 import { ElectricityMeter } from '@/models/ElectricityMeter';
 import { AppSettings } from '@/models/AppSettings';
 import { savePrivateFile } from '@/lib/storage';
+import { getCycleForBillingMonth, evaluateCycleRentStatus } from '@/lib/rentCycle';
 
 export async function POST(req: NextRequest) {
   try {
@@ -107,26 +108,37 @@ export async function POST(req: NextRequest) {
         await rentRecord.save();
         updatedRecords.push(rentRecord);
       } else {
-        const dueDate = new Date();
-        dueDate.setDate(dueDay);
+        const cycle = getCycleForBillingMonth(resident.joiningDate || new Date(), rentMonth);
+        const totalPayable = resident.monthlyRent + billPerTenant;
+        const status = evaluateCycleRentStatus({
+          asOfDate: new Date(),
+          reminderStartDate: cycle.reminderStartDate,
+          dueDate: cycle.dueDate,
+          amountPaid: 0,
+          totalPayable,
+          currentStatus: 'Upcoming',
+        });
         const newRecord = await RentRecord.create({
           residentId: resident._id,
           propertyId: resident.propertyId,
           roomId: resident.roomId,
           bedId: resident.bedId,
           rentMonth,
+          cycleStartDate: cycle.cycleStartDate,
+          cycleEndDate: cycle.cycleEndDate,
+          reminderStartDate: cycle.reminderStartDate,
           rentAmount: resident.monthlyRent,
           electricityAmount: billPerTenant,
           electricityUnits: unitsConsumed > 0 ? Math.round(unitsConsumed / tenantCount) : 0,
           electricityRate: ratePerUnit > 0 ? ratePerUnit : 10,
           electricityBillUrl: billCopyUrl,
           electricityRoomTotal: computedTotalBill,
-          dueDate,
+          dueDate: cycle.dueDate,
           previousOutstanding: 0,
-          totalPayable: resident.monthlyRent + billPerTenant,
+          totalPayable,
           amountPaid: 0,
-          outstandingAmount: resident.monthlyRent + billPerTenant,
-          status: 'Unpaid',
+          outstandingAmount: totalPayable,
+          status,
           notes: `Rent with Room ${room.roomNumber} Light Bill (₹${billPerTenant})`,
         });
         updatedRecords.push(newRecord);

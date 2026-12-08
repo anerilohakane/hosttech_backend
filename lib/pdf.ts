@@ -88,9 +88,13 @@ export function generateReceiptPDF({
   doc.text('Particulars', 20, 142);
   doc.text('Amount (INR)', 160, 142);
 
+  const planLabel = receipt.planType
+    ? `${receipt.planType.toUpperCase()} (${receipt.planDurationMonths || 1} mo: ${receipt.periodCovered || receipt.rentMonth})`
+    : `Monthly (${receipt.rentMonth})`;
+
   doc.setTextColor(33, 33, 33);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Monthly Rent payment for ${receipt.rentMonth}`, 20, 155);
+  doc.text(`Rent Payment: ${planLabel}`, 20, 155);
   doc.setFont('helvetica', 'bold');
   doc.text(`Rs. ${receipt.amount.toLocaleString('en-IN')}`, 160, 155);
 

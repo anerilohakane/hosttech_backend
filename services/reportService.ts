@@ -67,6 +67,24 @@ export async function getAdminDashboardStats(propertyId?: string, month?: string
   // Pending Payment Verifications
   const pendingVerifications = await PaymentSubmission.countDocuments({ status: 'Pending' });
 
+  // Plan Breakdown Statistics (Monthly, Quarterly, Yearly)
+  const allActiveResidents = await ResidentProfile.find({ ...relPropQuery, status: 'Active' });
+  const planBreakdown = {
+    monthly: allActiveResidents.filter(r => (r.paymentPlan || 'monthly') === 'monthly').length,
+    quarterly: allActiveResidents.filter(r => r.paymentPlan === 'quarterly').length,
+    yearly: allActiveResidents.filter(r => r.paymentPlan === 'yearly').length,
+  };
+
+  // Plan-wise collection breakdown from receipts
+  const allReceipts = await PaymentReceipt.find(relPropQuery);
+  const totalCollectedAllTime = allReceipts.reduce((acc, r) => acc + (r.amount || 0), 0);
+  const planCollection = {
+    monthly: allReceipts.filter(r => (r.planType || 'monthly') === 'monthly').reduce((acc, r) => acc + (r.amount || 0), 0),
+    quarterly: allReceipts.filter(r => r.planType === 'quarterly').reduce((acc, r) => acc + (r.amount || 0), 0),
+    yearly: allReceipts.filter(r => r.planType === 'yearly').reduce((acc, r) => acc + (r.amount || 0), 0),
+    totalCollected: totalCollectedAllTime,
+  };
+
   // Recent Data
   const recentResidents = await ResidentProfile.find(relPropQuery)
     .populate('propertyId', 'name')
@@ -100,6 +118,8 @@ export async function getAdminDashboardStats(propertyId?: string, month?: string
       overdueRent,
       securityDepositTotal,
       pendingPaymentVerification: pendingVerifications,
+      planBreakdown,
+      planCollection,
     },
     recentResidents,
     recentPayments,

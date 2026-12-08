@@ -29,6 +29,8 @@ export async function GET(req: NextRequest) {
           'Phone': r.residentId?.phone,
           'Property': r.propertyId?.name,
           'Room': r.roomId?.roomNumber,
+          'Payment Plan': (r.planType || 'monthly').toUpperCase(),
+          'Period Covered': r.periodCoveredStart && r.periodCoveredEnd ? `${r.periodCoveredStart} to ${r.periodCoveredEnd}` : r.rentMonth,
           'Month': r.rentMonth,
           'Rent Amount': r.rentAmount,
           'Previous Outstanding': r.previousOutstanding,
@@ -56,6 +58,8 @@ export async function GET(req: NextRequest) {
         const rows = records.map((r: any) => ({
           'Receipt No': r.receiptNumber,
           'Resident': r.residentId?.fullName,
+          'Payment Plan': (r.planType || 'monthly').toUpperCase(),
+          'Period Covered': r.periodCovered || r.rentMonth,
           'Month': r.rentMonth,
           'Amount': r.amount,
           'Payment Method': r.paymentMethod,

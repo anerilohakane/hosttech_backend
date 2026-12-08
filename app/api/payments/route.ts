@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
     const paymentMethod = (formData.get('paymentMethod') as any) || 'UPI';
     const transactionId = (formData.get('transactionId') as string) || '';
     const remarks = (formData.get('remarks') as string) || '';
+    const planType = (formData.get('planType') as any) || 'monthly';
     const screenshot = formData.get('screenshot') as File | null;
 
     let residentId = auth.user.residentId;
@@ -85,6 +86,7 @@ export async function POST(req: NextRequest) {
       transactionId,
       screenshotPath,
       remarks,
+      planType,
     });
 
     return NextResponse.json({ success: true, submission }, { status: 201 });

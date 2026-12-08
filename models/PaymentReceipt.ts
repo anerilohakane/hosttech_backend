@@ -7,6 +7,9 @@ export interface IPaymentReceipt extends Document {
   rentRecordId: mongoose.Types.ObjectId;
   paymentSubmissionId?: mongoose.Types.ObjectId;
   rentMonth: string;
+  planType?: 'monthly' | 'quarterly' | 'yearly';
+  planDurationMonths?: number;
+  periodCovered?: string;
   amount: number;
   paymentMethod: 'UPI' | 'Bank Transfer' | 'Cash';
   paymentDate: Date;
@@ -26,6 +29,9 @@ const PaymentReceiptSchema = new Schema<IPaymentReceipt>(
     rentRecordId: { type: Schema.Types.ObjectId, ref: 'RentRecord', required: true },
     paymentSubmissionId: { type: Schema.Types.ObjectId, ref: 'PaymentSubmission' },
     rentMonth: { type: String, required: true },
+    planType: { type: String, enum: ['monthly', 'quarterly', 'yearly'], default: 'monthly' },
+    planDurationMonths: { type: Number, default: 1 },
+    periodCovered: { type: String },
     amount: { type: Number, required: true },
     paymentMethod: { type: String, enum: ['UPI', 'Bank Transfer', 'Cash'], default: 'UPI' },
     paymentDate: { type: Date, required: true },
@@ -36,6 +42,11 @@ const PaymentReceiptSchema = new Schema<IPaymentReceipt>(
   },
   { timestamps: true }
 );
+
+if (process.env.NODE_ENV !== 'production') {
+  if (mongoose.models.PaymentReceipt) delete mongoose.models.PaymentReceipt;
+  if ((mongoose as any).modelSchemas?.PaymentReceipt) delete (mongoose as any).modelSchemas.PaymentReceipt;
+}
 
 export const PaymentReceipt =
   mongoose.models.PaymentReceipt || mongoose.model<IPaymentReceipt>('PaymentReceipt', PaymentReceiptSchema);

@@ -8,6 +8,7 @@ export interface IResidentProfile extends Document {
   phone: string;
   profileImage?: string;
   permanentAddress: string;
+  gender?: 'Male' | 'Female' | 'Other';
   dateOfBirth?: Date;
   occupation: 'Student' | 'Working Professional' | 'Other';
   companyOrCollege?: string;
@@ -19,6 +20,11 @@ export interface IResidentProfile extends Document {
   bedId?: mongoose.Types.ObjectId;
   occupancyType: 'Full Room' | 'Shared';
   monthlyRent: number;
+  paymentPlan?: 'monthly' | 'quarterly' | 'yearly';
+  paymentPlanDiscountPercent?: number; // Optional discount % configured
+  lastPaymentDate?: Date;
+  lastPaymentAmount?: number;
+  paidUntilDate?: Date; // Tracks date coverage for quarterly/yearly
   rentDueDay: number;
   securityDeposit: number;
   securityDepositPaid: number;
@@ -42,6 +48,7 @@ const ResidentProfileSchema = new Schema<IResidentProfile>(
     phone: { type: String, required: true, trim: true },
     profileImage: { type: String, default: '' },
     permanentAddress: { type: String, required: true },
+    gender: { type: String, enum: ['Male', 'Female', 'Other'] },
     dateOfBirth: { type: Date },
     occupation: { type: String, enum: ['Student', 'Working Professional', 'Other'], default: 'Working Professional' },
     companyOrCollege: { type: String, default: '' },
@@ -53,6 +60,11 @@ const ResidentProfileSchema = new Schema<IResidentProfile>(
     bedId: { type: Schema.Types.ObjectId, ref: 'Bed' },
     occupancyType: { type: String, enum: ['Full Room', 'Shared'], default: 'Shared' },
     monthlyRent: { type: Number, required: true },
+    paymentPlan: { type: String, enum: ['monthly', 'quarterly', 'yearly'], default: 'monthly' },
+    paymentPlanDiscountPercent: { type: Number, default: 0 },
+    lastPaymentDate: { type: Date },
+    lastPaymentAmount: { type: Number, default: 0 },
+    paidUntilDate: { type: Date },
     rentDueDay: { type: Number, default: 5 },
     securityDeposit: { type: Number, default: 0 },
     securityDepositPaid: { type: Number, default: 0 },
@@ -70,6 +82,11 @@ const ResidentProfileSchema = new Schema<IResidentProfile>(
 ResidentProfileSchema.index({ organizationId: 1 });
 ResidentProfileSchema.index({ propertyId: 1 });
 ResidentProfileSchema.index({ roomId: 1 });
+
+if (process.env.NODE_ENV !== 'production') {
+  if (mongoose.models.ResidentProfile) delete mongoose.models.ResidentProfile;
+  if ((mongoose as any).modelSchemas?.ResidentProfile) delete (mongoose as any).modelSchemas.ResidentProfile;
+}
 
 export const ResidentProfile =
   mongoose.models.ResidentProfile || mongoose.model<IResidentProfile>('ResidentProfile', ResidentProfileSchema);

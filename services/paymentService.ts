@@ -4,6 +4,7 @@ import { RentRecord } from '@/models/RentRecord';
 import { PaymentReceipt } from '@/models/PaymentReceipt';
 import { ResidentProfile } from '@/models/ResidentProfile';
 import { PGProperty } from '@/models/PGProperty';
+import { Room } from '@/models/Room';
 import { User } from '@/models/User';
 import { AppSettings } from '@/models/AppSettings';
 import { createInAppNotification } from '@/lib/notifications';
@@ -13,6 +14,14 @@ import {
   sendTenantPaymentConfirmationEmail,
   sendAdminPaymentNotificationEmail,
 } from '@/lib/emailService';
+import { calculatePeriod } from '@/lib/paymentPlans';
+import {
+  addMonthsCalendar,
+  evaluateCycleRentStatus,
+  getCycleForBillingMonth,
+  makeCalendarDate,
+  parseISTCalendarDate,
+} from '@/lib/rentCycle';
 
 // Helper to find the Admin's email for a given property or organization
 async function getAdminEmailForProperty(propertyId?: any, organizationId?: any): Promise<{ email: string; name: string } | null> {
@@ -36,6 +45,22 @@ async function getAdminEmailForProperty(propertyId?: any, organizationId?: any):
   return null;
 }
 
+// Calculate the paidUntilDate (cycle coverage end date) after approving a plan
+function computePaidUntilDate(
+  cycleStartDate: Date | string | undefined,
+  joiningDate: Date | string | undefined,
+  startRentMonth: string,
+  durationMonths: number
+): Date {
+  const start = cycleStartDate
+    ? parseISTCalendarDate(cycleStartDate)
+    : parseISTCalendarDate(getCycleForBillingMonth(joiningDate || new Date(), startRentMonth).cycleStartDate);
+
+  // Covers durationMonths cycles starting from cycleStart -> paid until end of final cycle
+  const endCal = addMonthsCalendar(start, durationMonths);
+  return makeCalendarDate(endCal);
+}
+
 export async function submitPayment({
   residentId,
   rentRecordId,
@@ -44,6 +69,7 @@ export async function submitPayment({
   transactionId,
   screenshotPath,
   remarks,
+  planType = 'monthly',
 }: {
   residentId: string;
   rentRecordId: string;
@@ -52,30 +78,91 @@ export async function submitPayment({
   transactionId?: string;
   screenshotPath?: string;
   remarks?: string;
+  planType?: 'monthly' | 'quarterly' | 'yearly';
 }) {
   await connectDB();
   const rentRecord = await RentRecord.findById(rentRecordId);
   if (!rentRecord) throw new Error('Rent record not found');
 
+  const resident = await ResidentProfile.findById(residentId).populate('roomId');
+  if (!resident) throw new Error('Resident not found');
+
+  if (!resident.roomId) {
+    throw new Error('Resident does not have an assigned room. Cannot make payment.');
+  }
+
+  // 1. DYNAMIC SERVER-SIDE CALCULATION & VALIDATION
+  // Important: Fetch actual monthly rent from tenant's assigned room. Never trust frontend amount.
+  const room: any = resident.roomId;
+  const actualMonthlyRent = resident.monthlyRent || room.defaultRent || 0;
+  if (actualMonthlyRent <= 0) {
+    throw new Error('Assigned room rent is invalid. Please contact management.');
+  }
+
+  const durationMonths = planType === 'yearly' ? 12 : planType === 'quarterly' ? 6 : 1;
+  const period = calculatePeriod(rentRecord.rentMonth, durationMonths);
+  const periodCovered = `${period.start} to ${period.end}`;
+
+  const settings = await AppSettings.findOne();
+  const discountsAllowed = settings?.planDiscounts?.enablePlanDiscounts === true;
+  const discountPct = discountsAllowed
+    ? (planType === 'yearly'
+        ? settings?.planDiscounts?.yearlyDiscountPercent || 0
+        : planType === 'quarterly'
+        ? settings?.planDiscounts?.quarterlyDiscountPercent || 0
+        : settings?.planDiscounts?.monthlyDiscountPercent || 0)
+    : 0;
+
+  const basePlanSubtotal = actualMonthlyRent * durationMonths;
+  const discountAmount = Math.round((basePlanSubtotal * discountPct) / 100);
+  const lightBillAmount = rentRecord.electricityAmount || 0;
+  const expectedTotalPayable = basePlanSubtotal - discountAmount + lightBillAmount;
+
+  // Strict check on amount
   if (amount <= 0) {
     throw new Error('Payment amount must be greater than zero.');
   }
 
   // UPI requires transaction reference and proof
   if (paymentMethod === 'UPI') {
-    if (!transactionId || transactionId.trim() === '') {
-      throw new Error('Transaction ID / UTR is required for UPI payment.');
+    const cleanTxn = (transactionId || '').trim();
+    if (!cleanTxn || cleanTxn.length < 6) {
+      throw new Error('A valid Transaction UTR / Reference ID (minimum 6 characters) is mandatory for UPI.');
     }
+
+    // Check for duplicate transaction ID
+    const duplicateTxn = await PaymentSubmission.findOne({
+      transactionId: cleanTxn,
+      status: { $in: ['Pending', 'Approved'] },
+    });
+    if (duplicateTxn) {
+      throw new Error(`This transaction UTR (${cleanTxn}) has already been submitted and is currently ${duplicateTxn.status}.`);
+    }
+  }
+
+  // If selecting quarterly or yearly, update RentRecord to reflect the chosen plan
+  if (planType !== 'monthly') {
+    rentRecord.planType = planType;
+    rentRecord.planDurationMonths = durationMonths;
+    rentRecord.periodCoveredStart = period.start;
+    rentRecord.periodCoveredEnd = period.end;
+    rentRecord.planDiscountAmount = discountAmount;
+    rentRecord.rentAmount = basePlanSubtotal;
+    rentRecord.totalPayable = expectedTotalPayable;
+    rentRecord.outstandingAmount = Math.max(0, expectedTotalPayable - rentRecord.amountPaid);
   }
 
   const submission = await PaymentSubmission.create({
     residentId,
     rentRecordId,
     rentMonth: rentRecord.rentMonth,
+    planType,
+    planDurationMonths: durationMonths,
+    periodCovered,
     amount,
     paymentMethod,
     paymentDate: new Date(),
-    transactionId: transactionId || '',
+    transactionId: (transactionId || '').trim(),
     screenshotPath: screenshotPath || '',
     remarks: remarks || '',
     status: 'Pending',
@@ -86,11 +173,10 @@ export async function submitPayment({
   await rentRecord.save();
 
   // Send immediate payment alert email to Admin
-  const resident = await ResidentProfile.findById(residentId).populate('roomId');
   const property = await PGProperty.findById(rentRecord.propertyId);
   const adminContact = await getAdminEmailForProperty(rentRecord.propertyId, resident?.organizationId);
 
-  if (adminContact && resident) {
+  if (adminContact) {
     const roomNumber = (resident.roomId as any)?.roomNumber || 'Assigned';
     sendAdminPaymentNotificationEmail({
       toEmail: adminContact.email,
@@ -99,7 +185,7 @@ export async function submitPayment({
       tenantPhone: resident.phone,
       pgName: property?.name || 'HostTech PG',
       roomNumber,
-      rentMonth: rentRecord.rentMonth,
+      rentMonth: `${rentRecord.rentMonth} (${planType.toUpperCase()} - ${periodCovered})`,
       amountPaid: amount,
       paymentMethod,
       transactionId: transactionId || '',
@@ -160,6 +246,9 @@ export async function approvePayment({
     rentRecordId: rentRecord._id,
     paymentSubmissionId: submission._id,
     rentMonth: rentRecord.rentMonth,
+    planType: submission.planType || 'monthly',
+    planDurationMonths: submission.planDurationMonths || 1,
+    periodCovered: submission.periodCovered || rentRecord.rentMonth,
     amount: submission.amount,
     paymentMethod: submission.paymentMethod,
     paymentDate: submission.paymentDate,
@@ -168,13 +257,30 @@ export async function approvePayment({
     receivedBy: adminId,
   });
 
-  // Notify resident via In-App
+  // Update ResidentProfile Payment Plan, Last Payment, and Paid Until Date
   const resident = await ResidentProfile.findById(submission.residentId).populate('roomId').populate('bedId');
   if (resident) {
+    resident.paymentPlan = submission.planType || 'monthly';
+    resident.lastPaymentDate = submission.paymentDate || new Date();
+    resident.lastPaymentAmount = submission.amount;
+
+    // If fully paid or substantial payment on plan, advance paidUntilDate
+    if (rentRecord.status === 'Paid') {
+      const duration = submission.planDurationMonths || 1;
+      const paidUntil = computePaidUntilDate(
+        rentRecord.cycleStartDate,
+        resident.joiningDate,
+        rentRecord.rentMonth,
+        duration
+      );
+      resident.paidUntilDate = paidUntil;
+    }
+    await resident.save();
+
     await createInAppNotification({
       recipientId: resident.userId,
       title: 'Payment Approved & Receipt Issued',
-      message: `Your payment of ₹${submission.amount} for ${rentRecord.rentMonth} has been approved. Receipt ${receiptNumber} generated. Outstanding balance: ₹${rentRecord.outstandingAmount}.`,
+      message: `Your ${submission.planType || 'monthly'} payment of ₹${submission.amount.toLocaleString('en-IN')} for ${rentRecord.rentMonth} (${submission.periodCovered || rentRecord.rentMonth}) has been approved. Receipt ${receiptNumber} generated. Outstanding balance: ₹${rentRecord.outstandingAmount}.`,
       type: 'Payment',
       referenceId: receipt._id.toString(),
     });
@@ -189,6 +295,7 @@ export async function approvePayment({
     adminName,
     newValues: {
       amount: submission.amount,
+      planType: submission.planType,
       receiptNumber,
       rentRecordStatus: rentRecord.status,
     },
@@ -214,7 +321,7 @@ export async function approvePayment({
       tenantName: resident.fullName,
       pgName: property?.name || 'HostTech PG',
       roomNumber,
-      rentMonth: rentRecord.rentMonth,
+      rentMonth: `${rentRecord.rentMonth} (${submission.planType || 'monthly'} plan: ${submission.periodCovered || rentRecord.rentMonth})`,
       amountPaid: submission.amount,
       paymentMethod: submission.paymentMethod,
       transactionId: submission.transactionId,
@@ -238,7 +345,7 @@ export async function approvePayment({
       tenantPhone: resident.phone,
       pgName: property?.name || 'HostTech PG',
       roomNumber,
-      rentMonth: rentRecord.rentMonth,
+      rentMonth: `${rentRecord.rentMonth} (${submission.planType || 'monthly'})`,
       amountPaid: submission.amount,
       paymentMethod: submission.paymentMethod,
       transactionId: submission.transactionId,
@@ -279,11 +386,14 @@ export async function rejectPayment({
 
   const rentRecord = await RentRecord.findById(submission.rentRecordId);
   if (rentRecord) {
-    if (rentRecord.amountPaid === 0) {
-      rentRecord.status = 'Unpaid';
-    } else {
-      rentRecord.status = 'Partially Paid';
-    }
+    rentRecord.status = evaluateCycleRentStatus({
+      asOfDate: new Date(),
+      reminderStartDate: rentRecord.reminderStartDate,
+      dueDate: rentRecord.dueDate,
+      amountPaid: rentRecord.amountPaid || 0,
+      totalPayable: rentRecord.totalPayable || 0,
+      currentStatus: 'Unpaid',
+    });
     await rentRecord.save();
   }
 
@@ -317,6 +427,7 @@ export async function recordCashPayment({
   remarks,
   adminId,
   adminName,
+  planType = 'monthly',
 }: {
   residentId: string;
   rentRecordId: string;
@@ -324,16 +435,52 @@ export async function recordCashPayment({
   remarks?: string;
   adminId: string;
   adminName: string;
+  planType?: 'monthly' | 'quarterly' | 'yearly';
 }) {
   await connectDB();
   const rentRecord = await RentRecord.findById(rentRecordId);
   if (!rentRecord) throw new Error('Rent record not found');
+
+  const resident = await ResidentProfile.findById(residentId).populate('roomId').populate('bedId');
+  if (!resident) throw new Error('Resident not found');
+
+  const durationMonths = planType === 'yearly' ? 12 : planType === 'quarterly' ? 6 : 1;
+  const period = calculatePeriod(rentRecord.rentMonth, durationMonths);
+  const periodCovered = `${period.start} to ${period.end}`;
+
+  // If changing plan on cash recording
+  if (planType !== 'monthly') {
+    const room: any = resident.roomId;
+    const actualMonthlyRent = resident.monthlyRent || room?.defaultRent || 0;
+    const basePlanSubtotal = actualMonthlyRent * durationMonths;
+    const settings = await AppSettings.findOne();
+    const discountsAllowed = settings?.planDiscounts?.enablePlanDiscounts === true;
+    const discountPct = discountsAllowed
+      ? (planType === 'yearly'
+          ? settings?.planDiscounts?.yearlyDiscountPercent || 0
+          : settings?.planDiscounts?.quarterlyDiscountPercent || 0)
+      : 0;
+    const discountAmount = Math.round((basePlanSubtotal * discountPct) / 100);
+    const lightBill = rentRecord.electricityAmount || 0;
+    const expectedTotal = basePlanSubtotal - discountAmount + lightBill;
+
+    rentRecord.planType = planType;
+    rentRecord.planDurationMonths = durationMonths;
+    rentRecord.periodCoveredStart = period.start;
+    rentRecord.periodCoveredEnd = period.end;
+    rentRecord.planDiscountAmount = discountAmount;
+    rentRecord.rentAmount = basePlanSubtotal;
+    rentRecord.totalPayable = expectedTotal;
+  }
 
   // Create submission auto-approved for cash
   const submission = await PaymentSubmission.create({
     residentId,
     rentRecordId,
     rentMonth: rentRecord.rentMonth,
+    planType,
+    planDurationMonths: durationMonths,
+    periodCovered,
     amount,
     paymentMethod: 'Cash',
     paymentDate: new Date(),
@@ -366,6 +513,9 @@ export async function recordCashPayment({
     rentRecordId: rentRecord._id,
     paymentSubmissionId: submission._id,
     rentMonth: rentRecord.rentMonth,
+    planType,
+    planDurationMonths: durationMonths,
+    periodCovered,
     amount,
     paymentMethod: 'Cash',
     paymentDate: new Date(),
@@ -375,16 +525,28 @@ export async function recordCashPayment({
     notes: remarks || '',
   });
 
-  const resident = await ResidentProfile.findById(residentId).populate('roomId').populate('bedId');
-  if (resident) {
-    await createInAppNotification({
-      recipientId: resident.userId,
-      title: 'Cash Payment Recorded',
-      message: `Cash payment of ₹${amount} for ${rentRecord.rentMonth} has been received. Receipt ${receiptNumber} generated.`,
-      type: 'Payment',
-      referenceId: receipt._id.toString(),
-    });
+  // Update ResidentProfile
+  resident.paymentPlan = planType;
+  resident.lastPaymentDate = new Date();
+  resident.lastPaymentAmount = amount;
+  if (rentRecord.status === 'Paid') {
+    const paidUntil = computePaidUntilDate(
+      rentRecord.cycleStartDate,
+      resident.joiningDate,
+      rentRecord.rentMonth,
+      durationMonths
+    );
+    resident.paidUntilDate = paidUntil;
   }
+  await resident.save();
+
+  await createInAppNotification({
+    recipientId: resident.userId,
+    title: 'Cash Payment Recorded',
+    message: `Cash payment of ₹${amount.toLocaleString('en-IN')} for ${rentRecord.rentMonth} (${periodCovered}) has been received. Receipt ${receiptNumber} generated.`,
+    type: 'Payment',
+    referenceId: receipt._id.toString(),
+  });
 
   await logAudit({
     action: 'Cash Payment Recorded',
@@ -392,7 +554,7 @@ export async function recordCashPayment({
     recordId: receipt._id.toString(),
     adminId,
     adminName,
-    newValues: { amount, receiptNumber },
+    newValues: { amount, planType, receiptNumber },
   });
 
   // Generate Receipt PDF & send confirmation to resident and admin
@@ -414,7 +576,7 @@ export async function recordCashPayment({
       tenantName: resident.fullName,
       pgName: property?.name || 'HostTech PG',
       roomNumber,
-      rentMonth: rentRecord.rentMonth,
+      rentMonth: `${rentRecord.rentMonth} (${planType} plan: ${periodCovered})`,
       amountPaid: amount,
       paymentMethod: 'Cash',
       transactionId: submission.transactionId,
@@ -437,7 +599,7 @@ export async function recordCashPayment({
       tenantPhone: resident.phone,
       pgName: property?.name || 'HostTech PG',
       roomNumber,
-      rentMonth: rentRecord.rentMonth,
+      rentMonth: `${rentRecord.rentMonth} (${planType})`,
       amountPaid: amount,
       paymentMethod: 'Cash',
       transactionId: submission.transactionId,

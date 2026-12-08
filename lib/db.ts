@@ -2,9 +2,9 @@ import mongoose from 'mongoose';
 import '@/models';
 
 const NODES = [
-  'ac-tbc6s5c-shard-00-02.1onmyll.mongodb.net:27017',
-  'ac-tbc6s5c-shard-00-01.1onmyll.mongodb.net:27017',
   'ac-tbc6s5c-shard-00-00.1onmyll.mongodb.net:27017',
+  'ac-tbc6s5c-shard-00-01.1onmyll.mongodb.net:27017',
+  'ac-tbc6s5c-shard-00-02.1onmyll.mongodb.net:27017',
 ];
 
 interface MongooseCache {
@@ -21,14 +21,26 @@ if (!global.mongooseCache) {
   global.mongooseCache = cached;
 }
 
+async function isWritablePrimary(conn: typeof mongoose): Promise<boolean> {
+  try {
+    if (!conn.connection.db) return false;
+    const hello = await conn.connection.db.admin().command({ hello: 1 });
+    return Boolean(hello?.isWritablePrimary || hello?.ismaster);
+  } catch {
+    return false;
+  }
+}
+
 async function connectToPrimaryNode(): Promise<typeof mongoose> {
   const username = process.env.MONGODB_USERNAME || 'aneridelxn_db_user';
   const password = process.env.MONGODB_PASSWORD || 'AHO1seq6OHfuYpmr';
   const customUri = process.env.MONGODB_URI;
 
-  // If user provided a specific URI in .env, try it first
+  const replicaSetUri = `mongodb://${username}:${password}@${NODES.join(',')}/pg_management?ssl=true&replicaSet=atlas-10nvul-shard-0&authSource=admin&retryWrites=true&w=majority`;
+
   const urisToTry: string[] = [];
   if (customUri) urisToTry.push(customUri);
+  if (!urisToTry.includes(replicaSetUri)) urisToTry.push(replicaSetUri);
 
   for (const node of NODES) {
     const directUri = `mongodb://${username}:${password}@${node}/pg_management?ssl=true&authSource=admin&directConnection=true`;
@@ -42,21 +54,24 @@ async function connectToPrimaryNode(): Promise<typeof mongoose> {
     try {
       const conn = await mongoose.connect(uri, {
         bufferCommands: false,
-        serverSelectionTimeoutMS: 5000,
-        connectTimeoutMS: 5000,
+        serverSelectionTimeoutMS: 6000,
+        connectTimeoutMS: 6000,
       });
 
-      // Confirm this node is writable primary
-      const isMaster = await conn.connection.db.admin().command({ isMaster: 1 });
-      if (isMaster.ismaster) {
-        console.log(`[Database] Connected to primary node: ${uri.split('@')[1]?.split('/')[0]}`);
+      if (await isWritablePrimary(conn)) {
+        console.log(`[Database] Connected to writable primary node.`);
         return conn;
       } else {
-        console.log(`[Database] Node is secondary/standby, switching to primary...`);
+        console.log(`[Database] Connected node is secondary/standby, switching to primary...`);
         await mongoose.disconnect();
       }
     } catch (err: any) {
       lastError = err;
+      try {
+        if (mongoose.connection.readyState !== 0) {
+          await mongoose.disconnect();
+        }
+      } catch {}
     }
   }
 
@@ -65,7 +80,16 @@ async function connectToPrimaryNode(): Promise<typeof mongoose> {
 
 export async function connectDB(): Promise<typeof mongoose> {
   if (cached.conn && cached.conn.connection.readyState === 1) {
-    return cached.conn;
+    if (await isWritablePrimary(cached.conn)) {
+      return cached.conn;
+    }
+    // Cached connection stepped down to secondary during Atlas failover — force reconnect
+    console.warn('[Database] Cached MongoDB connection is no longer primary; reconnecting...');
+    try {
+      await mongoose.disconnect();
+    } catch {}
+    cached.conn = null;
+    cached.promise = null;
   }
 
   if (!cached.promise) {
@@ -84,4 +108,3 @@ export async function connectDB(): Promise<typeof mongoose> {
 
   return cached.conn;
 }
-

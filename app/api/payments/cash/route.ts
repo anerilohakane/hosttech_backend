@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { residentId, rentRecordId, amount, remarks } = await req.json();
+    const { residentId, rentRecordId, amount, remarks, planType } = await req.json();
     if (!residentId || !rentRecordId || !amount) {
       return NextResponse.json({ error: 'residentId, rentRecordId, and amount are required' }, { status: 400 });
     }
@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
       remarks,
       adminId: auth.user.userId,
       adminName: auth.user.name,
+      planType: planType || 'monthly',
     });
 
     return NextResponse.json({ success: true, ...result }, { status: 201 });

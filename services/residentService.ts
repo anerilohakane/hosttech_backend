@@ -7,11 +7,22 @@ import { SecurityDeposit } from '@/models/SecurityDeposit';
 import { DepositTransaction } from '@/models/DepositTransaction';
 import { ResidentDocument } from '@/models/ResidentDocument';
 import { RentRecord } from '@/models/RentRecord';
+import { PaymentSubmission } from '@/models/PaymentSubmission';
+import { PaymentReceipt } from '@/models/PaymentReceipt';
+import { AppSettings } from '@/models/AppSettings';
 import { hashPassword } from '@/lib/auth';
 import { createInAppNotification } from '@/lib/notifications';
 import { logAudit } from '@/lib/audit';
 import { sendTenantWelcomeEmail } from '@/lib/emailService';
 import { uploadDocument } from '@/services/documentService';
+import {
+  addMonthsCalendar,
+  computeOccupancyCycle,
+  evaluateCycleRentStatus,
+  makeCalendarDate,
+  parseISTCalendarDate,
+} from '@/lib/rentCycle';
+import { calculatePeriod } from '@/lib/paymentPlans';
 
 export async function getResidents(filters: { propertyId?: string; status?: string; search?: string; organizationId?: string } = {}) {
   await connectDB();
@@ -81,6 +92,7 @@ export async function registerResident(data: {
   phone: string;
   password?: string;
   permanentAddress: string;
+  gender?: 'Male' | 'Female' | 'Other';
   dateOfBirth?: string;
   occupation?: 'Student' | 'Working Professional' | 'Other';
   companyOrCollege?: string;
@@ -90,9 +102,13 @@ export async function registerResident(data: {
   propertyId: string;
   roomId: string;
   occupancyType: 'Full Room' | 'Shared';
-  monthlyRent: number; // Admin custom rent
+  monthlyRent: number; // Admin custom monthly equivalent rent
+  planAmount?: number; // Exact accommodation amount entered by Admin for selected plan
+  paymentPlan?: 'monthly' | 'quarterly' | 'yearly';
   rentDueDay?: number;
   securityDeposit: number; // Admin custom deposit
+  securityDepositPaid?: number; // Deposit paid by tenant at onboarding
+  rentPaid?: number; // Rent paid by tenant at onboarding
   advancePayment?: number;
   agreementStartDate?: string;
   agreementEndDate?: string;
@@ -184,6 +200,24 @@ export async function registerResident(data: {
     isActive: true,
   });
 
+  const selectedPlan = (['monthly', 'quarterly', 'yearly'].includes(data.paymentPlan || '') ? data.paymentPlan : 'monthly') as 'monthly' | 'quarterly' | 'yearly';
+  const selectedDuration = selectedPlan === 'yearly' ? 12 : selectedPlan === 'quarterly' ? 6 : 1;
+  const explicitPlanAmount = Number(data.planAmount || 0);
+  const computedMonthlyRent = explicitPlanAmount > 0
+    ? Math.round(explicitPlanAmount / selectedDuration)
+    : Number(data.monthlyRent || 0);
+
+  const securityDepositRequired = Math.max(0, Number(data.securityDeposit || 0));
+  const depositPaidAtOnboarding = Math.max(
+    0,
+    Number(data.securityDepositPaid !== undefined ? data.securityDepositPaid : data.advancePayment || 0)
+  );
+  if (depositPaidAtOnboarding > securityDepositRequired) {
+    throw new Error('Deposit paid amount cannot exceed the total security deposit.');
+  }
+
+  const rentPaidAtOnboarding = Math.max(0, Number(data.rentPaid || 0));
+
   // Create Resident Profile
   const profile = await ResidentProfile.create({
     organizationId: data.organizationId,
@@ -192,6 +226,7 @@ export async function registerResident(data: {
     email: data.email.toLowerCase().trim(),
     phone: data.phone.trim(),
     permanentAddress: data.permanentAddress,
+    gender: data.gender && ['Male', 'Female', 'Other'].includes(data.gender) ? data.gender : undefined,
     dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : undefined,
     occupation: data.occupation || 'Working Professional',
     companyOrCollege: data.companyOrCollege || '',
@@ -201,11 +236,14 @@ export async function registerResident(data: {
     propertyId: data.propertyId,
     roomId: data.roomId,
     occupancyType: data.occupancyType || (room.rentalType === 'Full Room (Single Tenant)' ? 'Full Room' : 'Shared'),
-    monthlyRent: Number(data.monthlyRent),
+    monthlyRent: computedMonthlyRent,
+    paymentPlan: selectedPlan,
+    lastPaymentAmount: rentPaidAtOnboarding > 0 ? rentPaidAtOnboarding : 0,
+    lastPaymentDate: rentPaidAtOnboarding > 0 ? new Date() : undefined,
     rentDueDay: data.rentDueDay || 5,
-    securityDeposit: Number(data.securityDeposit),
-    securityDepositPaid: Number(data.advancePayment || 0),
-    advancePayment: Number(data.advancePayment || 0),
+    securityDeposit: securityDepositRequired,
+    securityDepositPaid: depositPaidAtOnboarding,
+    advancePayment: depositPaidAtOnboarding,
     agreementStartDate: data.agreementStartDate ? new Date(data.agreementStartDate) : undefined,
     agreementEndDate: data.agreementEndDate ? new Date(data.agreementEndDate) : undefined,
     noticePeriodDays: data.noticePeriodDays || 30,
@@ -228,46 +266,151 @@ export async function registerResident(data: {
   const depositRecord = await SecurityDeposit.create({
     residentId: profile._id,
     propertyId: data.propertyId,
-    depositRequired: Number(data.securityDeposit),
-    depositReceived: Number(data.advancePayment || 0),
-    depositOutstanding: Math.max(0, Number(data.securityDeposit) - Number(data.advancePayment || 0)),
+    depositRequired: securityDepositRequired,
+    depositReceived: depositPaidAtOnboarding,
+    depositOutstanding: Math.max(0, securityDepositRequired - depositPaidAtOnboarding),
     refundStatus: 'Not Applicable',
   });
 
-  if (data.advancePayment && Number(data.advancePayment) > 0) {
+  if (depositPaidAtOnboarding > 0) {
     await DepositTransaction.create({
       depositId: depositRecord._id,
       residentId: profile._id,
       type: 'Payment',
-      amount: Number(data.advancePayment),
+      amount: depositPaidAtOnboarding,
       paymentMethod: 'Cash',
-      notes: 'Initial deposit/advance paid during onboarding',
+      notes: 'Security deposit paid during onboarding',
       createdBy: data.adminId,
     });
   }
 
-  // Auto-create initial Monthly Rent Record for onboarding month so pending rent is immediately available
-  try {
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const dueDay = profile.rentDueDay || 5;
-    const dueDate = new Date(now.getFullYear(), now.getMonth(), dueDay);
-    const rentAmount = profile.monthlyRent || 0;
+  // Auto-create initial Rent Record for onboarding cycle based on joiningDate and selected paymentPlan
+  // Example: Joined 1 Jan -> Cycle 1 Jan - 1 Feb, reminder from 29 Jan, due till 2 Feb
+  let onboardingRentTotal = 0;
+  let onboardingRentPaid = 0;
+  let onboardingRentPending = 0;
 
-    await RentRecord.create({
+  try {
+    const cycle1 = computeOccupancyCycle(profile.joiningDate, 1);
+    const planType = (profile.paymentPlan || 'monthly') as 'monthly' | 'quarterly' | 'yearly';
+    const durationMonths = planType === 'yearly' ? 12 : planType === 'quarterly' ? 6 : 1;
+    const period = calculatePeriod(cycle1.rentMonth, durationMonths);
+
+    const monthlyBaseRent = profile.monthlyRent || 0;
+    let subtotalRent = monthlyBaseRent * durationMonths;
+    let planDiscountAmount = 0;
+    let totalPayable = subtotalRent;
+
+    if (explicitPlanAmount > 0) {
+      // Admin directly entered the accommodation amount for this plan
+      subtotalRent = explicitPlanAmount;
+      planDiscountAmount = 0;
+      totalPayable = explicitPlanAmount;
+    } else {
+      // Apply optional discount only if enabled by Admin in AppSettings
+      const settings = await AppSettings.findOne(
+        data.organizationId ? { organizationId: data.organizationId } : {}
+      );
+      const discountsAllowed = settings?.planDiscounts?.enablePlanDiscounts === true;
+      const discountPct = discountsAllowed
+        ? (planType === 'yearly'
+            ? settings?.planDiscounts?.yearlyDiscountPercent || 0
+            : planType === 'quarterly'
+            ? settings?.planDiscounts?.quarterlyDiscountPercent || 0
+            : settings?.planDiscounts?.monthlyDiscountPercent || 0)
+        : 0;
+      planDiscountAmount = Math.round((subtotalRent * discountPct) / 100);
+      totalPayable = Math.max(0, subtotalRent - planDiscountAmount);
+    }
+
+    const cappedRentPaid = Math.min(totalPayable, rentPaidAtOnboarding);
+    const rentOutstanding = Math.max(0, totalPayable - cappedRentPaid);
+
+    onboardingRentTotal = totalPayable;
+    onboardingRentPaid = cappedRentPaid;
+    onboardingRentPending = rentOutstanding;
+
+    const initialStatus = evaluateCycleRentStatus({
+      asOfDate: new Date(),
+      reminderStartDate: cycle1.reminderStartDate,
+      dueDate: cycle1.dueDate,
+      amountPaid: cappedRentPaid,
+      totalPayable,
+      currentStatus: 'Upcoming',
+    });
+
+    const initialRentRecord = await RentRecord.create({
       residentId: profile._id,
       propertyId: profile.propertyId,
       roomId: profile.roomId,
       bedId: profile.bedId,
-      rentMonth: currentMonth,
-      rentAmount,
-      dueDate,
+      rentMonth: cycle1.rentMonth,
+      planType,
+      planDurationMonths: durationMonths,
+      periodCoveredStart: period.start,
+      periodCoveredEnd: period.end,
+      planDiscountAmount,
+      cycleStartDate: cycle1.cycleStartDate,
+      cycleEndDate: cycle1.cycleEndDate,
+      reminderStartDate: cycle1.reminderStartDate,
+      rentAmount: subtotalRent,
+      dueDate: cycle1.dueDate,
       previousOutstanding: 0,
-      totalPayable: rentAmount,
-      amountPaid: 0,
-      outstandingAmount: rentAmount,
-      status: 'Unpaid',
+      totalPayable,
+      amountPaid: cappedRentPaid,
+      outstandingAmount: rentOutstanding,
+      status: initialStatus,
     });
+
+    if (cappedRentPaid > 0) {
+      const submission = await PaymentSubmission.create({
+        residentId: profile._id,
+        rentRecordId: initialRentRecord._id,
+        rentMonth: cycle1.rentMonth,
+        planType,
+        planDurationMonths: durationMonths,
+        periodCovered: `${period.start} to ${period.end}`,
+        amount: cappedRentPaid,
+        paymentMethod: 'Cash',
+        paymentDate: new Date(),
+        transactionId: 'ONBOARD-' + Date.now().toString().slice(-6),
+        remarks: 'Rent paid during tenant onboarding',
+        status: 'Approved',
+        verifiedBy: data.adminId,
+        verifiedAt: new Date(),
+      });
+
+      const appSets = await AppSettings.findOne(
+        data.organizationId ? { organizationId: data.organizationId } : {}
+      );
+      const prefix = appSets?.receiptPrefix || 'REC';
+      const receiptNumber = `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+
+      await PaymentReceipt.create({
+        receiptNumber,
+        propertyId: profile.propertyId,
+        residentId: profile._id,
+        rentRecordId: initialRentRecord._id,
+        paymentSubmissionId: submission._id,
+        rentMonth: cycle1.rentMonth,
+        planType,
+        planDurationMonths: durationMonths,
+        periodCovered: `${period.start} to ${period.end}`,
+        amount: cappedRentPaid,
+        paymentMethod: 'Cash',
+        paymentDate: new Date(),
+        transactionReference: submission.transactionId,
+        remainingBalance: rentOutstanding,
+        receivedBy: data.adminId,
+        notes: 'Initial rent collected during onboarding',
+      });
+
+      if (rentOutstanding === 0) {
+        const startCal = parseISTCalendarDate(cycle1.cycleStartDate);
+        profile.paidUntilDate = makeCalendarDate(addMonthsCalendar(startCal, durationMonths));
+        await profile.save();
+      }
+    }
   } catch (rentErr: any) {
     console.error('[ResidentService] Error creating initial rent record on onboarding:', rentErr.message);
   }
@@ -366,7 +509,7 @@ export async function registerResident(data: {
   await createInAppNotification({
     recipientId: newUser._id,
     title: 'Welcome to your PG!',
-    message: `Welcome ${profile.fullName}! Room ${room.roomNumber} has been allocated at agreed rent ₹${profile.monthlyRent}/month.`,
+    message: `Welcome ${profile.fullName}! Room ${room.roomNumber} has been allocated on a ${profile.paymentPlan || 'monthly'} rent plan at ₹${profile.monthlyRent}/month.`,
     type: 'System',
     referenceId: profile._id.toString(),
   });
@@ -389,6 +532,10 @@ export async function registerResident(data: {
     username: profile.email,
     password: defaultPassword,
     monthlyRent: profile.monthlyRent,
+    paymentPlan: profile.paymentPlan || 'monthly',
+    totalPlanRent: onboardingRentTotal,
+    rentPaid: onboardingRentPaid,
+    rentPending: onboardingRentPending,
     securityDeposit: profile.securityDeposit,
     securityDepositPaid: profile.securityDepositPaid || 0,
   }).catch((e) => {
@@ -406,6 +553,7 @@ export async function registerResident(data: {
       residentName: profile.fullName,
       roomNumber: room.roomNumber,
       occupancyType: profile.occupancyType,
+      paymentPlan: profile.paymentPlan,
       monthlyRent: profile.monthlyRent,
       securityDeposit: profile.securityDeposit,
     },

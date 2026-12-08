@@ -4,6 +4,9 @@ export interface IPaymentSubmission extends Document {
   residentId: mongoose.Types.ObjectId;
   rentRecordId: mongoose.Types.ObjectId;
   rentMonth: string;
+  planType?: 'monthly' | 'quarterly' | 'yearly';
+  planDurationMonths?: number;
+  periodCovered?: string;
   amount: number;
   paymentMethod: 'UPI' | 'Bank Transfer' | 'Cash';
   paymentDate: Date;
@@ -23,6 +26,9 @@ const PaymentSubmissionSchema = new Schema<IPaymentSubmission>(
     residentId: { type: Schema.Types.ObjectId, ref: 'ResidentProfile', required: true, index: true },
     rentRecordId: { type: Schema.Types.ObjectId, ref: 'RentRecord', required: true, index: true },
     rentMonth: { type: String, required: true },
+    planType: { type: String, enum: ['monthly', 'quarterly', 'yearly'], default: 'monthly' },
+    planDurationMonths: { type: Number, default: 1 },
+    periodCovered: { type: String },
     amount: { type: Number, required: true },
     paymentMethod: { type: String, enum: ['UPI', 'Bank Transfer', 'Cash'], default: 'UPI' },
     paymentDate: { type: Date, required: true, default: Date.now },
@@ -36,6 +42,11 @@ const PaymentSubmissionSchema = new Schema<IPaymentSubmission>(
   },
   { timestamps: true }
 );
+
+if (process.env.NODE_ENV !== 'production') {
+  if (mongoose.models.PaymentSubmission) delete mongoose.models.PaymentSubmission;
+  if ((mongoose as any).modelSchemas?.PaymentSubmission) delete (mongoose as any).modelSchemas.PaymentSubmission;
+}
 
 export const PaymentSubmission =
   mongoose.models.PaymentSubmission || mongoose.model<IPaymentSubmission>('PaymentSubmission', PaymentSubmissionSchema);

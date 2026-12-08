@@ -22,6 +22,12 @@ export interface IAppSettings extends Document {
   electricityRatePerUnit?: number;
   electricityBillingType?: 'per_unit' | 'fixed_monthly';
   electricityFixedMonthly?: number;
+  planDiscounts?: {
+    enablePlanDiscounts?: boolean; // Admin allow toggle (false by default)
+    monthlyDiscountPercent?: number; // default 0%
+    quarterlyDiscountPercent?: number; // e.g. 5%
+    yearlyDiscountPercent?: number; // e.g. 10%
+  };
   receiptPrefix: string;
   updatedAt: Date;
 }
@@ -52,10 +58,21 @@ const AppSettingsSchema = new Schema<IAppSettings>(
     electricityRatePerUnit: { type: Number, default: 10 },
     electricityBillingType: { type: String, enum: ['per_unit', 'fixed_monthly'], default: 'per_unit' },
     electricityFixedMonthly: { type: Number, default: 0 },
+    planDiscounts: {
+      enablePlanDiscounts: { type: Boolean, default: false },
+      monthlyDiscountPercent: { type: Number, default: 0 },
+      quarterlyDiscountPercent: { type: Number, default: 0 },
+      yearlyDiscountPercent: { type: Number, default: 0 },
+    },
     receiptPrefix: { type: String, default: 'REC' },
   },
   { timestamps: true }
 );
+
+if (process.env.NODE_ENV !== 'production') {
+  if (mongoose.models.AppSettings) delete mongoose.models.AppSettings;
+  if ((mongoose as any).modelSchemas?.AppSettings) delete (mongoose as any).modelSchemas.AppSettings;
+}
 
 export const AppSettings =
   mongoose.models.AppSettings || mongoose.model<IAppSettings>('AppSettings', AppSettingsSchema);

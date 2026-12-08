@@ -5,6 +5,7 @@ import { AppSettings } from '@/models/AppSettings';
 import { ResidentProfile } from '@/models/ResidentProfile';
 import { RentRecord } from '@/models/RentRecord';
 import { ElectricityMeter } from '@/models/ElectricityMeter';
+import { getCycleForBillingMonth, evaluateCycleRentStatus } from '@/lib/rentCycle';
 
 export async function POST(req: NextRequest) {
   try {
@@ -74,24 +75,35 @@ export async function POST(req: NextRequest) {
       }
       await rentRecord.save();
     } else {
-      const dueDate = new Date();
-      dueDate.setDate(settings?.rentDueDay || 5);
+      const cycle = getCycleForBillingMonth(resident.joiningDate || new Date(), rentMonth);
+      const totalPayable = resident.monthlyRent + billAmount;
+      const status = evaluateCycleRentStatus({
+        asOfDate: new Date(),
+        reminderStartDate: cycle.reminderStartDate,
+        dueDate: cycle.dueDate,
+        amountPaid: 0,
+        totalPayable,
+        currentStatus: 'Upcoming',
+      });
       rentRecord = await RentRecord.create({
         residentId: resident._id,
         propertyId: resident.propertyId,
         roomId: resident.roomId,
         bedId: resident.bedId,
         rentMonth,
+        cycleStartDate: cycle.cycleStartDate,
+        cycleEndDate: cycle.cycleEndDate,
+        reminderStartDate: cycle.reminderStartDate,
         rentAmount: resident.monthlyRent,
         electricityAmount: billAmount,
         electricityUnits: units,
         electricityRate: rate,
-        dueDate,
+        dueDate: cycle.dueDate,
         previousOutstanding: 0,
-        totalPayable: resident.monthlyRent + billAmount,
+        totalPayable,
         amountPaid: 0,
-        outstandingAmount: resident.monthlyRent + billAmount,
-        status: 'Unpaid',
+        outstandingAmount: totalPayable,
+        status,
         notes: `Rent with Light Bill (₹${billAmount})`,
       });
     }
