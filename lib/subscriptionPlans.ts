@@ -2,6 +2,17 @@ import { SubscriptionPlan } from '@/models/SubscriptionPlan';
 
 export const DEFAULT_SUBSCRIPTION_PLANS = [
   {
+    planId: 'test',
+    name: 'Test Plan (₹1)',
+    priceMonthly: 1,
+    priceYearly: 1,
+    maxProperties: 1,
+    maxRooms: 5,
+    features: ['₹1 Live Gateway Testing Plan', 'Up to 5 Rooms', '1 Property', 'Full Onboarding & Renewal Flow'],
+    trialDays: 14,
+    isActive: true,
+  },
+  {
     planId: 'starter',
     name: 'Starter Plan',
     priceMonthly: 999,

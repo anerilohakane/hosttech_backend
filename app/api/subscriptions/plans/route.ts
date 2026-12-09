@@ -8,9 +8,14 @@ export async function GET(req: NextRequest) {
   try {
     await connectDB();
     let plans = await SubscriptionPlan.find({ isActive: true });
-    if (plans.length === 0) {
-      // Seed default plans if empty
-      await SubscriptionPlan.insertMany(DEFAULT_SUBSCRIPTION_PLANS);
+    const existingIds = new Set(plans.map((p: any) => p.planId));
+    const missingDefaults = DEFAULT_SUBSCRIPTION_PLANS.filter((p) => !existingIds.has(p.planId));
+    if (missingDefaults.length > 0) {
+      await Promise.all(
+        missingDefaults.map((p) =>
+          SubscriptionPlan.updateOne({ planId: p.planId }, { $setOnInsert: p }, { upsert: true })
+        )
+      );
       plans = await SubscriptionPlan.find({ isActive: true });
     }
     return NextResponse.json({ plans });

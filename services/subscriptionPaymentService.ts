@@ -508,19 +508,24 @@ export async function completePgSubscriptionFromPending({
   };
   const token = signToken(tokenPayload);
 
-  sendWelcomeEmail({
-    toEmail: claimed.email,
-    ownerName: claimed.ownerName,
-    pgName: claimed.pgName,
-    username: claimed.email,
-    systemPassword: emailPassword,
-    planName: plan?.name || claimed.planId,
-  }).catch((emailErr: any) => {
+  let emailSent = false;
+  try {
+    await sendWelcomeEmail({
+      toEmail: claimed.email,
+      ownerName: claimed.ownerName,
+      pgName: claimed.pgName,
+      username: claimed.email,
+      systemPassword: emailPassword,
+      planName: plan?.name || claimed.planId,
+    });
+    emailSent = true;
+  } catch (emailErr: any) {
     console.error('[Subscription Onboarding Welcome Email Error]:', emailErr?.message || emailErr);
-  });
+  }
 
   return {
     alreadyCompleted: false,
+    emailSent,
     token,
     user: tokenPayload,
     organization: {

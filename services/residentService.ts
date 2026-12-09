@@ -518,24 +518,28 @@ export async function registerResident(data: {
     // continue
   }
 
-  // Send Login Credentials via Email in background so API responds immediately without lag
-  sendTenantWelcomeEmail({
-    toEmail: profile.email,
-    tenantName: profile.fullName,
-    pgName: propertyName,
-    roomNumber: room.roomNumber,
-    username: profile.email,
-    password: defaultPassword,
-    monthlyRent: profile.monthlyRent,
-    paymentPlan: profile.paymentPlan || 'monthly',
-    totalPlanRent: onboardingRentTotal,
-    rentPaid: onboardingRentPaid,
-    rentPending: onboardingRentPending,
-    securityDeposit: profile.securityDeposit,
-    securityDepositPaid: profile.securityDepositPaid || 0,
-  }).catch((e) => {
-    console.error('[ResidentService] Welcome email failed:', e.message);
-  });
+  // Await email delivery so Vercel serverless functions do not terminate before SMTP completes
+  let emailSent = false;
+  try {
+    await sendTenantWelcomeEmail({
+      toEmail: profile.email,
+      tenantName: profile.fullName,
+      pgName: propertyName,
+      roomNumber: room.roomNumber,
+      username: profile.email,
+      password: defaultPassword,
+      monthlyRent: profile.monthlyRent,
+      paymentPlan: profile.paymentPlan || 'monthly',
+      totalPlanRent: onboardingRentTotal,
+      rentPaid: onboardingRentPaid,
+      rentPending: onboardingRentPending,
+      securityDeposit: profile.securityDeposit,
+      securityDepositPaid: profile.securityDepositPaid || 0,
+    });
+    emailSent = true;
+  } catch (e: any) {
+    console.error('[ResidentService] Welcome email failed:', e?.message || e);
+  }
 
   // Audit Log
   await logAudit({
@@ -557,7 +561,7 @@ export async function registerResident(data: {
   return {
     ...profile.toObject(),
     generatedPassword: defaultPassword,
-    emailSent: true,
+    emailSent,
   };
 }
 
