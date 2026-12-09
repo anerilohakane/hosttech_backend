@@ -9,14 +9,17 @@ export async function authenticateUser({ email, password }: { email: string; pas
   const cleanEmail = email.toLowerCase().trim();
   const user = await User.findOne({ email: cleanEmail });
   if (!user) {
+    console.warn('[AuthLogin] User not found:', { email: cleanEmail });
     throw new Error('Invalid email or password.');
   }
   if (!user.isActive) {
+    console.warn('[AuthLogin] Inactive user blocked:', { email: cleanEmail, role: user.role });
     throw new Error('Account is inactive.');
   }
 
   const isValid = await comparePassword(password, user.password);
   if (!isValid) {
+    console.warn('[AuthLogin] Password mismatch:', { email: cleanEmail, role: user.role });
     throw new Error('Invalid email or password.');
   }
 
@@ -32,10 +35,17 @@ export async function authenticateUser({ email, password }: { email: string; pas
       organizationStatus = org.status;
       // If organization is suspended, block access except for account renewal
       if (org.status === 'suspended') {
+        console.warn('[AuthLogin] Suspended organization blocked:', { email: cleanEmail, organizationId });
         throw new Error('Your PG account has been suspended. Please contact HostTech support.');
       }
     }
   }
+
+  console.info('[AuthLogin] Login succeeded:', {
+    email: cleanEmail,
+    role: user.role,
+    organizationId: organizationId || null,
+  });
 
   if (user.role === 'resident') {
     const profile = await ResidentProfile.findOne({ userId: user._id });

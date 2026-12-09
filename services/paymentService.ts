@@ -317,7 +317,7 @@ export async function approvePayment({
 
   // Generate PDF Receipt Buffer & send emails to BOTH Tenant and Admin
   const property = await PGProperty.findById(rentRecord.propertyId);
-  const baseUrl = process.env.BASE_URL || 'https://pgappbackend.vercel.app';
+  const baseUrl = process.env.BASE_URL || 'https://hosttechbackend.vercel.app';
   const receiptDownloadUrl = `${baseUrl}/api/receipts/${receipt._id}/pdf`;
 
   let pdfBuffer: Buffer | undefined;
@@ -573,7 +573,7 @@ export async function recordCashPayment({
 
   // Generate Receipt PDF & send confirmation to resident and admin
   const property = await PGProperty.findById(rentRecord.propertyId);
-  const baseUrl = process.env.BASE_URL || 'https://pgappbackend.vercel.app';
+  const baseUrl = process.env.BASE_URL || 'https://hosttechbackend.vercel.app';
   const receiptDownloadUrl = `${baseUrl}/api/receipts/${receipt._id}/pdf`;
 
   let pdfBuffer: Buffer | undefined;

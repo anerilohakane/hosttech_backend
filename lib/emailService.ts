@@ -16,7 +16,7 @@ const transporter = nodemailer.createTransport({
 
 const DEFAULT_FROM_EMAIL = process.env.SMTP_FROM_EMAIL || 'hosttech.am.solutions1904@gmail.com';
 const DEFAULT_FROM_NAME = process.env.SMTP_FROM_NAME || 'HostTech';
-const BASE_APP_URL = process.env.BASE_URL || 'https://pgappbackend.vercel.app';
+const BASE_APP_URL = process.env.BASE_URL || 'https://hosttechbackend.vercel.app';
 
 export interface WelcomeEmailParams {
   toEmail: string;
