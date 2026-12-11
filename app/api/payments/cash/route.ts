@@ -10,9 +10,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { residentId, rentRecordId, amount, remarks, planType } = await req.json();
-    if (!residentId || !rentRecordId || !amount) {
-      return NextResponse.json({ error: 'residentId, rentRecordId, and amount are required' }, { status: 400 });
+    const { residentId, rentRecordId, rentMonth, amount, remarks, planType } = await req.json();
+    if (!residentId || !amount || (!rentRecordId && !rentMonth)) {
+      return NextResponse.json(
+        { error: 'residentId, amount, and rentRecordId or rentMonth are required' },
+        { status: 400 }
+      );
     }
 
     await assertResidentOwnership(auth.user, residentId);
@@ -20,6 +23,7 @@ export async function POST(req: NextRequest) {
     const result = await recordCashPayment({
       residentId,
       rentRecordId,
+      rentMonth,
       amount: Number(amount),
       remarks,
       adminId: auth.user.userId,

@@ -14,7 +14,7 @@ import {
   sendTenantPaymentConfirmationEmail,
   sendAdminPaymentNotificationEmail,
 } from '@/lib/emailService';
-import { calculatePeriod } from '@/lib/paymentPlans';
+import { calculatePeriod, computeResidentPlanCharges } from '@/lib/paymentPlans';
 import {
   addMonthsCalendar,
   evaluateCycleRentStatus,
@@ -437,6 +437,7 @@ export async function rejectPayment({
 export async function recordCashPayment({
   residentId,
   rentRecordId,
+  rentMonth,
   amount,
   remarks,
   adminId,
@@ -444,7 +445,8 @@ export async function recordCashPayment({
   planType = 'monthly',
 }: {
   residentId: string;
-  rentRecordId: string;
+  rentRecordId?: string;
+  rentMonth?: string;
   amount: number;
   remarks?: string;
   adminId: string;
@@ -452,11 +454,65 @@ export async function recordCashPayment({
   planType?: 'monthly' | 'quarterly' | 'yearly';
 }) {
   await connectDB();
-  const rentRecord = await RentRecord.findById(rentRecordId);
-  if (!rentRecord) throw new Error('Rent record not found');
-
   const resident = await ResidentProfile.findById(residentId).populate('roomId').populate('bedId');
   if (!resident) throw new Error('Resident not found');
+
+  let rentRecord = rentRecordId ? await RentRecord.findById(rentRecordId) : null;
+  if (!rentRecord && rentMonth) {
+    if (!/^\d{4}-\d{2}$/.test(rentMonth)) {
+      throw new Error('Invalid rentMonth format. Expected YYYY-MM');
+    }
+    rentRecord = await RentRecord.findOne({ residentId, rentMonth });
+    if (!rentRecord) {
+      const cycle = getCycleForBillingMonth(resident.joiningDate || new Date(), rentMonth);
+      const room: any = resident.roomId;
+      const monthlyRent = Number(resident.monthlyRent || room?.defaultRent || 0);
+      const settings = await AppSettings.findOne(
+        resident.organizationId ? { organizationId: resident.organizationId } : {}
+      );
+      const planCharges = computeResidentPlanCharges({
+        monthlyRent,
+        planType,
+        appSettings: settings,
+        startMonth: rentMonth,
+      });
+      const totalPayable = planCharges.netRentPayable;
+      const now = new Date();
+      const initialStatus = evaluateCycleRentStatus({
+        asOfDate: now,
+        reminderStartDate: cycle.reminderStartDate,
+        dueDate: cycle.dueDate,
+        amountPaid: 0,
+        totalPayable,
+        currentStatus: 'Unpaid',
+      });
+
+      rentRecord = await RentRecord.create({
+        residentId: resident._id,
+        propertyId: resident.propertyId,
+        roomId: resident.roomId?._id || resident.roomId,
+        bedId: resident.bedId?._id || resident.bedId,
+        rentMonth,
+        planType: planCharges.planType,
+        planDurationMonths: planCharges.durationMonths,
+        periodCoveredStart: planCharges.periodStart,
+        periodCoveredEnd: planCharges.periodEnd,
+        planDiscountAmount: planCharges.discountAmount,
+        cycleStartDate: cycle.cycleStartDate,
+        cycleEndDate: cycle.cycleEndDate,
+        reminderStartDate: cycle.reminderStartDate,
+        rentAmount: planCharges.subtotal,
+        dueDate: cycle.dueDate,
+        previousOutstanding: 0,
+        totalPayable,
+        amountPaid: 0,
+        outstandingAmount: totalPayable,
+        status: initialStatus,
+      });
+    }
+  }
+  if (!rentRecord) throw new Error('Rent record not found');
+  const resolvedRentRecordId = String(rentRecord._id);
 
   const durationMonths = planType === 'yearly' ? 12 : planType === 'quarterly' ? 6 : 1;
   const period = calculatePeriod(rentRecord.rentMonth, durationMonths);
@@ -490,7 +546,7 @@ export async function recordCashPayment({
   // Create submission auto-approved for cash
   const submission = await PaymentSubmission.create({
     residentId,
-    rentRecordId,
+    rentRecordId: resolvedRentRecordId,
     rentMonth: rentRecord.rentMonth,
     planType,
     planDurationMonths: durationMonths,
