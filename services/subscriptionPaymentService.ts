@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { connectDB } from '@/lib/db';
 import { hashPassword, signToken } from '@/lib/auth';
 import { normalizeAndValidateOnboardingBanking } from '@/lib/bank';
+import { normalizeLocationFields } from '@/lib/location';
 import { sendWelcomeEmail } from '@/lib/emailService';
 import {
   extractSafeRazorpayError,
@@ -32,6 +33,9 @@ export interface PgOnboardingInput {
   city?: string;
   state?: string;
   pincode?: string;
+  latitude?: number;
+  longitude?: number;
+  mapUrl?: string;
   floorsCount?: number;
   roomsPerFloor?: number;
   baseRent?: number;
@@ -125,6 +129,8 @@ export async function createPgSubscriptionOrder(input: PgOnboardingInput) {
     throw new PaymentHttpError(safeMsg, rzpErr?.statusCode === 429 ? 429 : 502);
   }
 
+  const cleanLoc = normalizeLocationFields(input);
+
   const pendingReg = await PendingPgRegistration.create({
     razorpayOrderId: rzpOrder.id,
     status: 'CREATED',
@@ -139,6 +145,7 @@ export async function createPgSubscriptionOrder(input: PgOnboardingInput) {
     city: input.city || 'Bengaluru',
     state: input.state || 'Karnataka',
     pincode: input.pincode || '560001',
+    ...cleanLoc,
     floorsCount: Number(input.floorsCount) || 2,
     roomsPerFloor: Number(input.roomsPerFloor) || 7,
     rent2Sharing: Number(input.rent2Sharing) || Number(input.baseRent) || 8000,
@@ -316,6 +323,12 @@ export async function completePgSubscriptionFromPending({
     ifscCode: '',
   };
 
+  const cleanClaimedLoc = normalizeLocationFields({
+    latitude: claimed.latitude,
+    longitude: claimed.longitude,
+    mapUrl: claimed.mapUrl,
+  });
+
   const org = new Organization({
     name: claimed.pgName,
     code,
@@ -327,6 +340,7 @@ export async function completePgSubscriptionFromPending({
     city: claimed.city,
     state: claimed.state,
     pincode: claimed.pincode,
+    ...cleanClaimedLoc,
     pgType: claimed.pgType || 'Coliving',
     status: 'active',
     planId: claimed.planId,
@@ -377,6 +391,7 @@ export async function completePgSubscriptionFromPending({
     city: claimed.city || 'Bengaluru',
     state: claimed.state || 'Karnataka',
     pincode: claimed.pincode || '560001',
+    ...cleanClaimedLoc,
     contactPerson: claimed.ownerName,
     contactNumber: claimed.phone,
     facilities:

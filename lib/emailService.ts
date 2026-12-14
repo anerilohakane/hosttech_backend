@@ -16,7 +16,7 @@ const transporter = nodemailer.createTransport({
 
 const DEFAULT_FROM_EMAIL = process.env.SMTP_FROM_EMAIL || 'hosttech.am.solutions1904@gmail.com';
 const DEFAULT_FROM_NAME = process.env.SMTP_FROM_NAME || 'HostTech';
-const BASE_APP_URL = process.env.BASE_URL || 'https://hosttechbackend.vercel.app';
+const FRONTEND_APP_URL = (process.env.FRONTEND_URL || 'https://hostech-frontend.vercel.app').replace(/\/+$/, '');
 
 export interface WelcomeEmailParams {
   toEmail: string;
@@ -37,8 +37,7 @@ export async function sendWelcomeEmail({
 }: WelcomeEmailParams) {
   const fromEmail = DEFAULT_FROM_EMAIL;
   const fromName = DEFAULT_FROM_NAME;
-  const baseUrl = BASE_APP_URL;
-  const changePasswordLink = `${baseUrl}/reset-password?email=${encodeURIComponent(username)}`;
+  const changePasswordLink = `${FRONTEND_APP_URL}/reset-password?email=${encodeURIComponent(username)}`;
 
   const htmlContent = `
     <!DOCTYPE html>
@@ -154,8 +153,7 @@ export async function sendTenantWelcomeEmail({
 }: TenantWelcomeEmailParams) {
   const fromEmail = DEFAULT_FROM_EMAIL;
   const fromName = DEFAULT_FROM_NAME;
-  const baseUrl = BASE_APP_URL;
-  const changePasswordLink = `${baseUrl}/reset-password?email=${encodeURIComponent(username)}`;
+  const changePasswordLink = `${FRONTEND_APP_URL}/reset-password?email=${encodeURIComponent(username)}`;
   const contactSupportEmail = supportEmail || DEFAULT_FROM_EMAIL;
 
   const agreedRent = totalPlanRent !== undefined ? totalPlanRent : monthlyRent || 0;
@@ -355,9 +353,9 @@ Pending Deposit: ₹${pendingDeposit.toLocaleString('en-IN')}
 Total Pending Amount to Pay: ₹${totalPendingToPay.toLocaleString('en-IN')}
 
 How to Get Started
-1. Open the HostTech app.
-2. Log in using your registered email and temporary password.
-3. Change your password after your first login.
+1. Open the HostTech app or change your password here: ${changePasswordLink}
+2. Log in using your registered email and password.
+3. Change your password after your first login if using the temporary password.
 
 You can access your tenant dashboard to:
 - View your room and accommodation details
@@ -425,7 +423,7 @@ export async function sendRentReminderEmail({
 }: RentReminderEmailParams) {
   const fromEmail = DEFAULT_FROM_EMAIL;
   const fromName = DEFAULT_FROM_NAME;
-  const actionPayUrl = payUrl || `${BASE_APP_URL}/resident/pay`;
+  const actionPayUrl = payUrl || `${FRONTEND_APP_URL}/resident/pay`;
   const formattedDueDate = new Date(dueDate).toLocaleDateString('en-IN', {
     day: 'numeric',
     month: 'short',

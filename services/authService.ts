@@ -106,7 +106,7 @@ export async function getUserProfile(userId: string) {
 
   if (user.role === 'resident') {
     const rawProfile = await ResidentProfile.findOne({ userId: user._id })
-      .populate('propertyId', 'name address city')
+      .populate('propertyId', 'name address city state pincode latitude longitude mapUrl')
       .populate('roomId', 'roomNumber floor sharingType rentPerBed defaultRent roomType')
       .populate('bedId', 'bedNumber');
 

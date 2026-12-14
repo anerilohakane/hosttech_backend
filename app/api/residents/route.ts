@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
       const { connectDB } = await import('@/lib/db');
       await connectDB();
       const self = await ResidentProfile.find({ userId: auth.user.userId })
-        .populate('propertyId', 'name address city')
+        .populate('propertyId', 'name address city state pincode latitude longitude mapUrl')
         .populate('roomId', 'roomNumber floor roomType rentalType defaultRent');
       return NextResponse.json({ success: true, residents: self });
     }

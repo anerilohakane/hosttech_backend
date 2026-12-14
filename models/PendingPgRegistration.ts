@@ -17,6 +17,9 @@ export interface IPendingPgRegistration extends Document {
   city: string;
   state: string;
   pincode: string;
+  latitude?: number;
+  longitude?: number;
+  mapUrl?: string;
   floorsCount: number;
   roomsPerFloor: number;
   rent2Sharing: number;
@@ -65,6 +68,9 @@ const PendingPgRegistrationSchema = new Schema<IPendingPgRegistration>(
     city: { type: String, default: '' },
     state: { type: String, default: '' },
     pincode: { type: String, default: '' },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    mapUrl: { type: String, trim: true },
     floorsCount: { type: Number, default: 2 },
     roomsPerFloor: { type: Number, default: 7 },
     rent2Sharing: { type: Number, default: 8000 },

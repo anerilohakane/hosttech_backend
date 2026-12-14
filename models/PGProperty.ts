@@ -8,6 +8,9 @@ export interface IPGProperty extends Document {
   city: string;
   state: string;
   pincode: string;
+  latitude?: number;
+  longitude?: number;
+  mapUrl?: string;
   contactPerson: string;
   contactNumber: string;
   description: string;
@@ -37,6 +40,9 @@ const PGPropertySchema = new Schema<IPGProperty>(
     city: { type: String, required: true },
     state: { type: String, required: true },
     pincode: { type: String, required: true },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    mapUrl: { type: String, trim: true },
     contactPerson: { type: String, required: true },
     contactNumber: { type: String, required: true },
     description: { type: String, default: '' },

@@ -13,6 +13,9 @@ export interface IOrganization extends Document {
   city?: string;
   state?: string;
   pincode?: string;
+  latitude?: number;
+  longitude?: number;
+  mapUrl?: string;
   pgType?: 'Coliving' | 'Gents' | 'Ladies';
   status: OrganizationStatus;
   planId?: string; // 'starter' | 'growth' | 'pro'
@@ -57,6 +60,9 @@ const OrganizationSchema = new Schema<IOrganization>(
     city: { type: String },
     state: { type: String },
     pincode: { type: String },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    mapUrl: { type: String, trim: true },
     pgType: { type: String, enum: ['Coliving', 'Gents', 'Ladies'], default: 'Coliving' },
     status: {
       type: String,

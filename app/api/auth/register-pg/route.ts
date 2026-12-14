@@ -7,6 +7,7 @@ import { Room } from '@/models/Room';
 import { AppSettings } from '@/models/AppSettings';
 import { hashPassword, signToken } from '@/lib/auth';
 import { normalizeAndValidateOnboardingBanking } from '@/lib/bank';
+import { normalizeLocationFields } from '@/lib/location';
 import { sendWelcomeEmail } from '@/lib/emailService';
 import crypto from 'crypto';
 
@@ -28,6 +29,9 @@ export async function POST(req: NextRequest) {
       city,
       state,
       pincode,
+      latitude,
+      longitude,
+      mapUrl,
       // Step 3: Initial Property Setup & Sharing Pricing
       floorsCount = 2,
       roomsPerFloor = 7,
@@ -55,10 +59,30 @@ export async function POST(req: NextRequest) {
 
     const cleanEmail = email?.toLowerCase().trim();
     const cleanPhone = phone?.trim();
+    const cleanPhoneDigits = (cleanPhone || '').replace(/\D/g, '');
 
-    if (!ownerName || !cleanEmail || !cleanPhone || !pgName) {
+    if (!ownerName?.trim() || !cleanEmail || !cleanPhone || !pgName?.trim()) {
       return NextResponse.json(
         { error: 'Missing required fields: Name, Email, Phone, and PG Name are required.' },
+        { status: 400 }
+      );
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return NextResponse.json({ error: 'Please provide a valid email address.' }, { status: 400 });
+    }
+
+    if (cleanPhoneDigits.length < 10 || cleanPhoneDigits.length > 13) {
+      return NextResponse.json({ error: 'Please provide a valid 10-digit mobile number.' }, { status: 400 });
+    }
+
+    if (pincode && !/^[1-9][0-9]{5}$/.test(String(pincode).trim())) {
+      return NextResponse.json({ error: 'Please provide a valid 6-digit Indian PIN code.' }, { status: 400 });
+    }
+
+    if (Number(floorsCount) < 1 || Number(floorsCount) > 20 || Number(roomsPerFloor) < 1 || Number(roomsPerFloor) > 50) {
+      return NextResponse.json(
+        { error: 'Floors count must be 1-20 and rooms per floor must be 1-50.' },
         { status: 400 }
       );
     }
@@ -98,6 +122,7 @@ export async function POST(req: NextRequest) {
     }
 
     const hashedPassword = await hashPassword(rawPassword);
+    const cleanLocation = normalizeLocationFields({ latitude, longitude, mapUrl });
 
     // 1. Create Organization (14-day free trial by default)
     const now = new Date();
@@ -115,6 +140,7 @@ export async function POST(req: NextRequest) {
       city,
       state,
       pincode,
+      ...cleanLocation,
       pgType,
       status: 'trial',
       planId,
@@ -164,6 +190,7 @@ export async function POST(req: NextRequest) {
       city: city || 'Bengaluru',
       state: state || 'Karnataka',
       pincode: pincode || '560001',
+      ...cleanLocation,
       contactPerson: ownerName,
       contactNumber: cleanPhone,
       facilities: facilities.length > 0 ? facilities : ['High Speed Wi-Fi'],

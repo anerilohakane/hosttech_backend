@@ -14,7 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
   try {
     await connectDB();
-    const room = await Room.findById(params.id).populate('propertyId', 'name address city contactPerson contactNumber');
+    const room = await Room.findById(params.id).populate('propertyId', 'name address city state pincode latitude longitude mapUrl contactPerson contactNumber');
     if (!room) {
       return NextResponse.json({ error: 'Room not found' }, { status: 404 });
     }

@@ -46,7 +46,7 @@ export async function getResidents(
   }
 
   return ResidentProfile.find(query)
-    .populate('propertyId', 'name address city')
+    .populate('propertyId', 'name address city state pincode latitude longitude mapUrl')
     .populate('roomId', 'roomNumber floor roomType rentalType defaultRent')
     .sort({ createdAt: -1 });
 }
@@ -54,7 +54,7 @@ export async function getResidents(
 export async function getResidentById(id: string) {
   await connectDB();
   const resident = await ResidentProfile.findById(id)
-    .populate('propertyId', 'name address city contactPerson contactNumber facilities rules')
+    .populate('propertyId', 'name address city state pincode latitude longitude mapUrl contactPerson contactNumber facilities rules')
     .populate('roomId', 'roomNumber floor roomType rentalType defaultRent maxCapacity')
     .populate('userId', 'email phone isActive createdAt');
   if (!resident) throw new Error('Resident not found');

@@ -5,6 +5,7 @@ import { Bed } from '@/models/Bed';
 import { ResidentProfile } from '@/models/ResidentProfile';
 import { User } from '@/models/User';
 import { hashPassword } from '@/lib/auth';
+import { normalizeLocationFields } from '@/lib/location';
 
 export async function getAllProperties(filters: { isActive?: boolean; organizationId?: string; _id?: string } = {}) {
   await connectDB();
@@ -47,14 +48,22 @@ export async function getPropertyById(id: string) {
 export async function createProperty(data: any) {
   await connectDB();
 
+  const cleanLocation = normalizeLocationFields({
+    latitude: data.latitude,
+    longitude: data.longitude,
+    mapUrl: data.mapUrl,
+  });
+
   // Validate required property fields with graceful defaults
   const propertyData = {
+    ...(data.organizationId ? { organizationId: data.organizationId } : {}),
     name: data.name?.trim(),
     pgType: data.pgType || 'Coliving',
     address: data.address?.trim(),
     city: data.city?.trim() || 'Bengaluru',
     state: data.state?.trim() || 'Karnataka',
     pincode: data.pincode?.trim() || '560103',
+    ...cleanLocation,
     contactPerson: data.contactPerson?.trim() || data.adminName?.trim() || 'Property Admin',
     contactNumber: data.contactNumber?.trim() || data.adminPhone?.trim() || '9876543210',
     description: data.description || '',
@@ -64,11 +73,22 @@ export async function createProperty(data: any) {
     isActive: true,
   };
 
-  if (!propertyData.name) {
-    throw new Error('Property name is required.');
+  if (!propertyData.name || propertyData.name.length < 2) {
+    throw new Error('Property name must be at least 2 characters.');
   }
-  if (!propertyData.address) {
-    throw new Error('Property address is required.');
+  if (!propertyData.address || propertyData.address.length < 4) {
+    throw new Error('Valid property address is required.');
+  }
+  if (propertyData.pincode && !/^[1-9][0-9]{5}$/.test(propertyData.pincode)) {
+    throw new Error('Please enter a valid 6-digit Indian PIN code.');
+  }
+  if (data.adminEmail || data.adminPassword) {
+    if (!data.adminEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(data.adminEmail).trim())) {
+      throw new Error('Valid property admin email is required.');
+    }
+    if (!data.adminPassword || String(data.adminPassword).trim().length < 6) {
+      throw new Error('Property admin password must be at least 6 characters.');
+    }
   }
 
   // 1. Create PG Property record
@@ -107,7 +127,20 @@ export async function createProperty(data: any) {
 
 export async function updateProperty(id: string, data: any) {
   await connectDB();
-  const updated = await PGProperty.findByIdAndUpdate(id, data, { new: true });
+  const payload = { ...data };
+  if (
+    payload.latitude !== undefined ||
+    payload.longitude !== undefined ||
+    payload.mapUrl !== undefined
+  ) {
+    const cleanLocation = normalizeLocationFields({
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      mapUrl: payload.mapUrl,
+    });
+    Object.assign(payload, cleanLocation);
+  }
+  const updated = await PGProperty.findByIdAndUpdate(id, payload, { new: true });
   if (!updated) throw new Error('PG Property not found');
   return updated;
 }
