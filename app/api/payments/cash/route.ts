@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { residentId, rentRecordId, rentMonth, amount, remarks, planType } = await req.json();
+    const { residentId, rentRecordId, rentMonth, paymentDate, amount, remarks, planType } = await req.json();
     if (!residentId || !amount || (!rentRecordId && !rentMonth)) {
       return NextResponse.json(
         { error: 'residentId, amount, and rentRecordId or rentMonth are required' },
@@ -24,6 +24,7 @@ export async function POST(req: NextRequest) {
       residentId,
       rentRecordId,
       rentMonth,
+      paymentDate,
       amount: Number(amount),
       remarks,
       adminId: auth.user.userId,

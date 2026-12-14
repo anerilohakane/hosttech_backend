@@ -438,6 +438,7 @@ export async function recordCashPayment({
   residentId,
   rentRecordId,
   rentMonth,
+  paymentDate,
   amount,
   remarks,
   adminId,
@@ -447,6 +448,7 @@ export async function recordCashPayment({
   residentId: string;
   rentRecordId?: string;
   rentMonth?: string;
+  paymentDate?: string;
   amount: number;
   remarks?: string;
   adminId: string;
@@ -543,6 +545,18 @@ export async function recordCashPayment({
     rentRecord.totalPayable = expectedTotal;
   }
 
+  const resolvedPaymentDate = (() => {
+    if (paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(paymentDate)) {
+      const parsed = new Date(`${paymentDate}T12:00:00.000Z`);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    if (paymentDate) {
+      const parsed = new Date(paymentDate);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
+  })();
+
   // Create submission auto-approved for cash
   const submission = await PaymentSubmission.create({
     residentId,
@@ -553,7 +567,7 @@ export async function recordCashPayment({
     periodCovered,
     amount,
     paymentMethod: 'Cash',
-    paymentDate: new Date(),
+    paymentDate: resolvedPaymentDate,
     transactionId: 'CASH-' + Date.now().toString().slice(-6),
     remarks: remarks || 'Cash collected by admin',
     status: 'Approved',
@@ -588,7 +602,7 @@ export async function recordCashPayment({
     periodCovered,
     amount,
     paymentMethod: 'Cash',
-    paymentDate: new Date(),
+    paymentDate: resolvedPaymentDate,
     transactionReference: submission.transactionId,
     remainingBalance: rentRecord.outstandingAmount,
     receivedBy: adminId,
@@ -597,7 +611,7 @@ export async function recordCashPayment({
 
   // Update ResidentProfile
   resident.paymentPlan = planType;
-  resident.lastPaymentDate = new Date();
+  resident.lastPaymentDate = resolvedPaymentDate;
   resident.lastPaymentAmount = amount;
   if (rentRecord.status === 'Paid') {
     const paidUntil = computePaidUntilDate(
