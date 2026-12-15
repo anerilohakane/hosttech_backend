@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/cron/night-attendance",
-      "schedule": "*/15 * * * *"
+      "schedule": "30 16 * * *"
     }
   ]
 }
