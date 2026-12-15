@@ -7,7 +7,7 @@ import { PGProperty } from '@/models/PGProperty';
 import { Room } from '@/models/Room';
 import { User } from '@/models/User';
 import { AppSettings } from '@/models/AppSettings';
-import { createInAppNotification } from '@/lib/notifications';
+import { createInAppNotification, notifyPropertyOwnersAndStaff } from '@/lib/notifications';
 import { logAudit } from '@/lib/audit';
 import { generateReceiptPDF } from '@/lib/pdf';
 import {
@@ -209,6 +209,16 @@ export async function submitPayment({
       console.error('[SubmitPayment Admin Email Alert Error]:', err);
     });
   }
+
+  await notifyPropertyOwnersAndStaff({
+    propertyId: rentRecord.propertyId,
+    organizationId: resident.organizationId,
+    title: 'New Rent Payment Proof Submitted',
+    message: `${resident.fullName} submitted ₹${amount.toLocaleString('en-IN')} (${paymentMethod}) for ${rentRecord.rentMonth}. Review & verify in Payments.`,
+    type: 'Payment',
+    referenceId: String(submission._id),
+    staffPermission: 'payments',
+  });
 
   return submission;
 }

@@ -11,6 +11,7 @@ export interface IUser extends Document {
   organizationId?: mongoose.Types.ObjectId; // Organization/PG this user belongs to
   propertyId?: mongoose.Types.ObjectId;
   permissions?: string[]; // Granular staff permissions e.g. ['rooms', 'tenants', 'payments', 'complaints']
+  profileImage?: string;
   fcmToken?: string;
   isActive: boolean;
   createdAt: Date;
@@ -27,6 +28,7 @@ const UserSchema = new Schema<IUser>(
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization' },
     propertyId: { type: Schema.Types.ObjectId, ref: 'PGProperty' },
     permissions: [{ type: String }],
+    profileImage: { type: String, default: '' },
     fcmToken: { type: String },
     isActive: { type: Boolean, default: true },
   },

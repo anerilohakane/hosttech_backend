@@ -20,3 +20,8 @@ export * from './PaymentTransaction';
 export * from './WebhookEventLog';
 export * from './PendingPgRegistration';
 export * from './TenantUpiPayment';
+export * from './NightAttendanceSettings';
+export * from './NightAttendanceSession';
+export * from './NightAttendance';
+export * from './AttendanceCorrectionRequest';
+export * from './AttendanceNotificationLog';

@@ -1,7 +1,7 @@
 import { connectDB } from '@/lib/db';
 import { Complaint } from '@/models/Complaint';
 import { ResidentProfile } from '@/models/ResidentProfile';
-import { createInAppNotification } from '@/lib/notifications';
+import { createInAppNotification, notifyPropertyOwnersAndStaff } from '@/lib/notifications';
 import { logAudit } from '@/lib/audit';
 
 export async function getComplaints(filters: {
@@ -46,7 +46,7 @@ export async function createComplaint({
   const resident = await ResidentProfile.findById(residentId);
   if (!resident) throw new Error('Resident not found');
 
-  return Complaint.create({
+  const complaint = await Complaint.create({
     residentId,
     propertyId: resident.propertyId,
     roomId: resident.roomId,
@@ -57,6 +57,18 @@ export async function createComplaint({
     images,
     status: 'Open',
   });
+
+  await notifyPropertyOwnersAndStaff({
+    propertyId: resident.propertyId,
+    organizationId: resident.organizationId,
+    title: `New Issue Reported (${priority})`,
+    message: `${resident.fullName}: "${title}" (${category})`,
+    type: 'Complaint',
+    referenceId: String(complaint._id),
+    staffPermission: 'complaints',
+  });
+
+  return complaint;
 }
 
 export async function updateComplaintStatus({

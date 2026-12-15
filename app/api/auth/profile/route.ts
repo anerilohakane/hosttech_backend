@@ -37,7 +37,18 @@ export async function PUT(req: NextRequest) {
         if (body.occupation !== undefined) resProfile.occupation = body.occupation;
         if (body.companyOrCollege !== undefined) resProfile.companyOrCollege = body.companyOrCollege.trim();
         if (body.emergencyContactName !== undefined) resProfile.emergencyContactName = body.emergencyContactName.trim();
-        if (body.emergencyContactNumber !== undefined) resProfile.emergencyContactNumber = body.emergencyContactNumber.trim();
+        if (body.emergencyContactNumber !== undefined) {
+          const nextNum = body.emergencyContactNumber.trim();
+          if (nextNum !== (resProfile.emergencyContactNumber || '').trim()) {
+            resProfile.emergencyContactNumber = nextNum;
+            resProfile.emergencyContactVerified = false;
+            resProfile.emergencyContactVerifiedAt = undefined;
+          }
+        }
+        if (typeof body.attendanceNotificationConsent === 'boolean') {
+          resProfile.attendanceNotificationConsent = body.attendanceNotificationConsent;
+          resProfile.attendanceNotificationConsentAt = body.attendanceNotificationConsent ? new Date() : undefined;
+        }
         await resProfile.save();
       }
     }

@@ -14,6 +14,11 @@ export interface IResidentProfile extends Document {
   companyOrCollege?: string;
   emergencyContactName: string;
   emergencyContactNumber: string;
+  emergencyContactVerified?: boolean;
+  emergencyContactVerifiedAt?: Date;
+  emergencyContactVerifiedBy?: mongoose.Types.ObjectId;
+  attendanceNotificationConsent?: boolean;
+  attendanceNotificationConsentAt?: Date;
   joiningDate: Date;
   propertyId: mongoose.Types.ObjectId;
   roomId: mongoose.Types.ObjectId;
@@ -54,6 +59,11 @@ const ResidentProfileSchema = new Schema<IResidentProfile>(
     companyOrCollege: { type: String, default: '' },
     emergencyContactName: { type: String, required: true },
     emergencyContactNumber: { type: String, required: true },
+    emergencyContactVerified: { type: Boolean, default: false },
+    emergencyContactVerifiedAt: { type: Date },
+    emergencyContactVerifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    attendanceNotificationConsent: { type: Boolean, default: false },
+    attendanceNotificationConsentAt: { type: Date },
     joiningDate: { type: Date, required: true, default: Date.now },
     propertyId: { type: Schema.Types.ObjectId, ref: 'PGProperty', required: true, index: true },
     roomId: { type: Schema.Types.ObjectId, ref: 'Room', required: true },

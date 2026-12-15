@@ -575,7 +575,22 @@ export async function updateResident(
   if (!existing) throw new Error('Resident not found');
 
   const previousValues = existing.toObject();
-  const updated = await ResidentProfile.findByIdAndUpdate(id, data, { new: true });
+  const updatePayload: any = { ...data };
+  if (typeof data.emergencyContactVerified === 'boolean') {
+    updatePayload.emergencyContactVerifiedAt = data.emergencyContactVerified ? new Date() : undefined;
+    updatePayload.emergencyContactVerifiedBy = data.emergencyContactVerified ? adminInfo.adminId : undefined;
+  } else if (
+    typeof data.emergencyContactNumber === 'string' &&
+    data.emergencyContactNumber.trim() !== (existing.emergencyContactNumber || '').trim()
+  ) {
+    updatePayload.emergencyContactVerified = false;
+    updatePayload.emergencyContactVerifiedAt = undefined;
+    updatePayload.emergencyContactVerifiedBy = undefined;
+  }
+  if (typeof data.attendanceNotificationConsent === 'boolean') {
+    updatePayload.attendanceNotificationConsentAt = data.attendanceNotificationConsent ? new Date() : undefined;
+  }
+  const updated = await ResidentProfile.findByIdAndUpdate(id, updatePayload, { new: true });
 
   // If PG owner changed paymentPlan, update open unpaid RentRecords cleanly
   if (
