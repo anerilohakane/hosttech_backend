@@ -4,7 +4,7 @@ export interface INotification extends Document {
   recipientId: mongoose.Types.ObjectId; // User ID
   title: string;
   message: string;
-  type: 'Rent' | 'Payment' | 'Receipt' | 'Deposit' | 'Complaint' | 'Announcement' | 'System';
+  type: 'Rent' | 'Payment' | 'Receipt' | 'Deposit' | 'Complaint' | 'Announcement' | 'Expense' | 'System';
   referenceId?: string; // e.g. RentRecord ID, PaymentSubmission ID
   isRead: boolean;
   createdAt: Date;
@@ -18,7 +18,7 @@ const NotificationSchema = new Schema<INotification>(
     message: { type: String, required: true },
     type: {
       type: String,
-      enum: ['Rent', 'Payment', 'Receipt', 'Deposit', 'Complaint', 'Announcement', 'System'],
+      enum: ['Rent', 'Payment', 'Receipt', 'Deposit', 'Complaint', 'Announcement', 'Expense', 'System'],
       default: 'System',
     },
     referenceId: { type: String, default: '' },

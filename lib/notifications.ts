@@ -11,7 +11,7 @@ export async function createInAppNotification({
   recipientId: string | mongoose.Types.ObjectId;
   title: string;
   message: string;
-  type: 'Rent' | 'Payment' | 'Receipt' | 'Deposit' | 'Complaint' | 'Announcement' | 'System';
+  type: 'Rent' | 'Payment' | 'Receipt' | 'Deposit' | 'Complaint' | 'Announcement' | 'Expense' | 'System';
   referenceId?: string;
 }) {
   try {
@@ -44,7 +44,7 @@ export async function notifyPropertyOwnersAndStaff({
   organizationId?: string | mongoose.Types.ObjectId;
   title: string;
   message: string;
-  type: 'Rent' | 'Payment' | 'Receipt' | 'Deposit' | 'Complaint' | 'Announcement' | 'System';
+  type: 'Rent' | 'Payment' | 'Receipt' | 'Deposit' | 'Complaint' | 'Announcement' | 'Expense' | 'System';
   referenceId?: string;
   staffPermission?: string;
 }) {

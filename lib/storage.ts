@@ -17,7 +17,7 @@ function ensureDir(dirPath: string) {
 }
 
 export async function savePrivateFile(
-  subfolder: 'documents' | 'receipts' | 'payments' | 'properties' | 'complaints',
+  subfolder: 'documents' | 'receipts' | 'payments' | 'properties' | 'complaints' | 'expenses',
   filename: string,
   buffer: Buffer
 ): Promise<{ relativePath: string; fullPath: string }> {

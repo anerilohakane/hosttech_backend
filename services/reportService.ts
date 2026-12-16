@@ -7,6 +7,7 @@ import { PaymentSubmission } from '@/models/PaymentSubmission';
 import { PaymentReceipt } from '@/models/PaymentReceipt';
 import { SecurityDeposit } from '@/models/SecurityDeposit';
 import { Complaint } from '@/models/Complaint';
+import { Expense } from '@/models/Expense';
 
 export async function getAdminDashboardStats(
   propertyIdOrScope?: string | { propertyIds?: any[] },
@@ -79,6 +80,27 @@ export async function getAdminDashboardStats(
   const deposits = await SecurityDeposit.find(relPropQuery);
   const securityDepositTotal = deposits.reduce((acc, d) => acc + d.depositReceived, 0);
 
+  // Expenses for selected month (for Financial Overview on Owner Dashboard)
+  const [expY, expM] = currentMonth.split('-').map(Number);
+  const monthStartUtc = new Date(Date.UTC(expY, expM - 1, 1, 0, 0, 0, 0));
+  const monthEndUtc = new Date(Date.UTC(expY, expM, 0, 23, 59, 59, 999));
+  const monthExpenses = await Expense.find({
+    ...relPropQuery,
+    isArchived: false,
+    expenseDate: { $gte: monthStartUtc, $lte: monthEndUtc },
+  }).select('amount amountPaid remainingAmount isTaxRecord paymentStatus');
+
+  const totalRecordedExpenses = Math.round(
+    monthExpenses.reduce((acc, e) => acc + Number(e.amount || 0), 0) * 100
+  ) / 100;
+  const gstTaxRecordsTotal = Math.round(
+    monthExpenses
+      .filter((e: any) => Boolean(e.isTaxRecord))
+      .reduce((acc, e) => acc + Number(e.amount || 0), 0) * 100
+  ) / 100;
+  const operatingExpenses = Math.round((totalRecordedExpenses - gstTaxRecordsTotal) * 100) / 100;
+  const operatingSurplus = Math.round((rentCollected - totalRecordedExpenses) * 100) / 100;
+
   // Pending Payment Verifications (strictly scoped to owner residents)
   const ownerResidentDocs = await ResidentProfile.find(relPropQuery).select('_id');
   const ownerResidentIds = ownerResidentDocs.map((r) => r._id);
@@ -141,6 +163,10 @@ export async function getAdminDashboardStats(
       overdueRent,
       securityDepositTotal,
       pendingPaymentVerification: pendingVerifications,
+      totalRecordedExpenses,
+      operatingExpenses,
+      gstTaxRecordsTotal,
+      operatingSurplus,
       planBreakdown,
       planCollection,
     },

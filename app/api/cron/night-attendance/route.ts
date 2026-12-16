@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { processNightAttendanceScheduleRun } from '@/services/attendanceService';
+import { processRecurringExpensesAndDueAlerts } from '@/services/expenseService';
 
 function isAuthorizedCronOrAdmin(req: NextRequest): boolean {
   const authHeader = req.headers.get('authorization');
@@ -17,8 +18,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized: Valid CRON_SECRET or admin auth required.' }, { status: 401 });
   }
   try {
-    const summary = await processNightAttendanceScheduleRun();
-    return NextResponse.json({ success: true, ...summary });
+    const [attendanceSummary, expenseSummary] = await Promise.all([
+      processNightAttendanceScheduleRun(),
+      processRecurringExpensesAndDueAlerts(),
+    ]);
+    return NextResponse.json({
+      success: true,
+      ...attendanceSummary,
+      expenseAutomation: expenseSummary,
+    });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Cron execution failed.' }, { status: 500 });
   }
